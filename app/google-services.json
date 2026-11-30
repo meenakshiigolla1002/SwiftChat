@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "34686982898",
+    "project_id": "swiftchat-d9c49",
+    "storage_bucket": "swiftchat-d9c49.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:34686982898:android:8e525429a10bb57a13ce6b",
+        "android_client_info": {
+          "package_name": "com.example.swiftchat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDWtmCTlgdP2fzk1-5lsx6rxA8u9sd2Oig"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

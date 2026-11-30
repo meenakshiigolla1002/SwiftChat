@@ -32,10 +32,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.example.swiftchat.ui.screens.SigninPage
 import kotlinx.coroutines.delay
 
 // --------------------------------------------------
-// SWIFTCHAT COLOUR PALETTE
+// SWIFTCHAT COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -48,7 +51,7 @@ private val Muted = Color(0xFF777188)
 private val White = Color.White
 
 private val SplashGradient = Brush.verticalGradient(
-    colors = listOf(
+    listOf(
         Color(0xFF9578EC),
         Purple,
         DeepPurple
@@ -56,7 +59,7 @@ private val SplashGradient = Brush.verticalGradient(
 )
 
 private val PageGradient = Brush.verticalGradient(
-    colors = listOf(
+    listOf(
         HeaderBackground,
         PageBackground,
         Color(0xFFFCFBFF)
@@ -81,17 +84,20 @@ class ChatThread(
 )
 
 // --------------------------------------------------
-// SHARED APPLICATION STATE
+// APPLICATION STATE
 // --------------------------------------------------
 
 class SwiftChatState {
 
-    // Settings preferences
     var displayName by mutableStateOf("SwiftChat User")
+
     var showMessagePreviews by mutableStateOf(true)
+
     var vibrationEnabled by mutableStateOf(true)
 
-    // Temporary chat data
+    // Temporary chat data.
+    // Firestore integration will be added later.
+
     val chats = mutableStateListOf(
         ChatThread(
             id = 1,
@@ -126,9 +132,7 @@ class SwiftChatState {
         )
     )
 
-    // Send message
     fun sendMessage(chatId: Int, text: String) {
-
         if (text.isBlank()) return
 
         chats.find { it.id == chatId }
@@ -141,7 +145,6 @@ class SwiftChatState {
             )
     }
 
-    // Create group
     fun createGroup(name: String): Int {
 
         val newId =
@@ -165,9 +168,7 @@ class SwiftChatState {
         return newId
     }
 
-    // Reset settings
     fun resetSettings() {
-
         displayName = "SwiftChat User"
         showMessagePreviews = true
         vibrationEnabled = true
@@ -183,6 +184,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Firebase normally initialises automatically.
+        // This also checks whether Firebase configuration
+        // resources are available before using FirebaseAuth.
+
+        val firebaseReady =
+            FirebaseApp.initializeApp(applicationContext) != null
+
         setContent {
 
             MaterialTheme(
@@ -196,11 +204,17 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
 
-                val state = remember {
-                    SwiftChatState()
+                var state by remember {
+                    mutableStateOf(SwiftChatState())
                 }
 
-                SwiftChatApp(state)
+                SwiftChatApp(
+                    state = state,
+                    firebaseReady = firebaseReady,
+                    onSessionReset = {
+                        state = SwiftChatState()
+                    }
+                )
             }
         }
     }
@@ -211,7 +225,11 @@ class MainActivity : ComponentActivity() {
 // --------------------------------------------------
 
 @Composable
-fun SwiftChatApp(state: SwiftChatState) {
+fun SwiftChatApp(
+    state: SwiftChatState,
+    firebaseReady: Boolean,
+    onSessionReset: () -> Unit
+) {
 
     val navController = rememberNavController()
 
@@ -220,21 +238,66 @@ fun SwiftChatApp(state: SwiftChatState) {
         startDestination = "splash"
     ) {
 
-        // Splash Screen
+        // SPLASH
+
         composable("splash") {
 
             SplashScreen(
                 onFinished = {
-                    navController.navigate("home") {
+
+                    val destination = when {
+
+                        !firebaseReady -> "firebase_error"
+
+                        FirebaseAuth.getInstance()
+                            .currentUser != null -> "home"
+
+                        else -> "signin"
+                    }
+
+                    navController.navigate(destination) {
                         popUpTo("splash") {
                             inclusive = true
                         }
+                        launchSingleTop = true
                     }
                 }
             )
         }
 
-        // Home Screen
+        // FIREBASE CONFIGURATION ERROR
+
+        composable("firebase_error") {
+            FirebaseSetupScreen()
+        }
+
+        // SIGN IN / SIGN UP
+
+        composable("signin") {
+
+            if (firebaseReady) {
+
+                SigninPage(
+                    onSignInSuccess = {
+
+                        navController.navigate("home") {
+
+                            popUpTo("signin") {
+                                inclusive = true
+                            }
+
+                            launchSingleTop = true
+                        }
+                    }
+                )
+
+            } else {
+                FirebaseSetupScreen()
+            }
+        }
+
+        // HOME
+
         composable("home") {
 
             HomeScreen(
@@ -254,7 +317,8 @@ fun SwiftChatApp(state: SwiftChatState) {
             )
         }
 
-        // Chat Screen
+        // CHAT
+
         composable(
             route = "chat/{chatId}",
             arguments = listOf(
@@ -276,7 +340,8 @@ fun SwiftChatApp(state: SwiftChatState) {
             )
         }
 
-        // Create Group
+        // CREATE GROUP
+
         composable("new_group") {
 
             CreateGroupScreen(
@@ -294,7 +359,8 @@ fun SwiftChatApp(state: SwiftChatState) {
             )
         }
 
-        // Settings
+        // SETTINGS
+
         composable("settings") {
 
             SettingsScreen(
@@ -302,6 +368,22 @@ fun SwiftChatApp(state: SwiftChatState) {
 
                 onBack = {
                     navController.popBackStack()
+                },
+
+                onSignOut = {
+
+                    FirebaseAuth.getInstance().signOut()
+
+                    onSessionReset()
+
+                    navController.navigate("signin") {
+
+                        popUpTo("home") {
+                            inclusive = true
+                        }
+
+                        launchSingleTop = true
+                    }
                 }
             )
         }
@@ -309,14 +391,13 @@ fun SwiftChatApp(state: SwiftChatState) {
 }
 
 // --------------------------------------------------
-// SHARED UI COMPONENTS
+// SHARED UI
 // --------------------------------------------------
 
 @Composable
 private fun PageSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -335,7 +416,7 @@ private fun SwiftTopBar(
     TopAppBar(
         title = {
             Text(
-                text = title,
+                title,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 color = Ink
@@ -343,12 +424,10 @@ private fun SwiftTopBar(
         },
 
         navigationIcon = {
+
             if (onBack != null) {
                 TextButton(onClick = onBack) {
-                    Text(
-                        text = "‹ Back",
-                        color = Purple
-                    )
+                    Text("‹ Back", color = Purple)
                 }
             }
         },
@@ -369,10 +448,7 @@ private fun ChatAvatar(
     Box(
         modifier = Modifier
             .size(size.dp)
-            .background(
-                Lavender,
-                CircleShape
-            ),
+            .background(Lavender, CircleShape),
 
         contentAlignment = Alignment.Center
     ) {
@@ -392,13 +468,11 @@ private fun ChatAvatar(
 }
 
 // --------------------------------------------------
-// SCREEN 1 - SPLASH SCREEN
+// SCREEN 1 - SPLASH
 // --------------------------------------------------
 
 @Composable
-fun SplashScreen(
-    onFinished: () -> Unit
-) {
+fun SplashScreen(onFinished: () -> Unit) {
 
     LaunchedEffect(Unit) {
         delay(1500)
@@ -427,11 +501,7 @@ fun SplashScreen(
 
                 contentAlignment = Alignment.Center
             ) {
-
-                Text(
-                    text = "💬",
-                    fontSize = 58.sp
-                )
+                Text("💬", fontSize = 58.sp)
             }
 
             Spacer(Modifier.height(25.dp))
@@ -463,7 +533,93 @@ fun SplashScreen(
 }
 
 // --------------------------------------------------
-// SCREEN 2 - HOME SCREEN
+// FIREBASE CONFIGURATION SCREEN
+// --------------------------------------------------
+
+@Composable
+fun FirebaseSetupScreen() {
+
+    PageSurface {
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(24.dp),
+
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+
+            Text(
+                text = "⚙",
+                fontSize = 58.sp,
+                color = Purple
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            Text(
+                text = "Firebase Setup Required",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = DeepPurple
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "SwiftChat could not initialise Firebase.",
+                color = Ink,
+                fontSize = 16.sp
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = White
+                ),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+
+                Column(
+                    modifier = Modifier.padding(20.dp)
+                ) {
+
+                    Text(
+                        text = "Please check:",
+                        fontWeight = FontWeight.Bold,
+                        color = Ink
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Text(
+                        text = "1. google-services.json is inside app/.\n\n" +
+                                "2. Google Services plugin is enabled.\n\n" +
+                                "3. Firebase package name matches the app.\n\n" +
+                                "4. Sync and rebuild the project.",
+                        color = Ink,
+                        lineHeight = 22.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Text(
+                text = "Correct the configuration in Android Studio " +
+                        "and run the app again.",
+                color = Muted,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+// --------------------------------------------------
+// SCREEN 2 - HOME
 // --------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -482,19 +638,20 @@ fun HomeScreen(
 
             TopAppBar(
                 title = {
+
                     Text(
                         text = "SwiftChat",
                         color = DeepPurple,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 25.sp
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 },
 
                 actions = {
-                    TextButton(onClick = onSettings) {
 
+                    TextButton(onClick = onSettings) {
                         Text(
-                            text = "Settings ⚙",
+                            "Settings ⚙",
                             color = DeepPurple
                         )
                     }
@@ -514,9 +671,8 @@ fun HomeScreen(
                 contentColor = White,
                 shape = RoundedCornerShape(20.dp)
             ) {
-
                 Text(
-                    text = "＋ New Group",
+                    "＋ New Group",
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -563,8 +719,7 @@ fun HomeScreen(
                         bottom = 105.dp
                     ),
 
-                    verticalArrangement =
-                        Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
 
                     items(
@@ -579,11 +734,11 @@ fun HomeScreen(
 
                             modifier = Modifier.fillMaxWidth(),
 
-                            shape = RoundedCornerShape(22.dp),
-
                             colors = CardDefaults.cardColors(
                                 containerColor = White
                             ),
+
+                            shape = RoundedCornerShape(22.dp),
 
                             elevation = CardDefaults.cardElevation(
                                 defaultElevation = 2.dp
@@ -618,14 +773,9 @@ fun HomeScreen(
 
                                     Spacer(Modifier.height(5.dp))
 
-                                    // Functional message preview setting
                                     Text(
-                                        text = if (
-                                            state.showMessagePreviews
-                                        ) {
-                                            chat.messages
-                                                .lastOrNull()
-                                                ?.text
+                                        text = if (state.showMessagePreviews) {
+                                            chat.messages.lastOrNull()?.text
                                                 ?: "No messages yet"
                                         } else {
                                             "Message preview hidden"
@@ -639,7 +789,7 @@ fun HomeScreen(
                                 }
 
                                 Text(
-                                    text = "›",
+                                    "›",
                                     fontSize = 30.sp,
                                     color = Purple
                                 )
@@ -653,7 +803,7 @@ fun HomeScreen(
 }
 
 // --------------------------------------------------
-// SCREEN 3 - CHAT SCREEN
+// SCREEN 3 - CHAT
 // --------------------------------------------------
 
 @Composable
@@ -670,7 +820,7 @@ fun ChatScreen(
     if (chat == null) {
 
         Box(
-            modifier = Modifier.fillMaxSize(),
+            Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             Text("Conversation not found")
@@ -690,7 +840,6 @@ fun ChatScreen(
     LaunchedEffect(chat.messages.size) {
 
         if (chat.messages.isNotEmpty()) {
-
             listState.animateScrollToItem(
                 chat.messages.lastIndex
             )
@@ -722,14 +871,13 @@ fun ChatScreen(
 
                     TextButton(
                         onClick = onBack,
-
                         contentPadding = PaddingValues(
                             horizontal = 8.dp
                         )
                     ) {
 
                         Text(
-                            text = "‹",
+                            "‹",
                             fontSize = 30.sp,
                             color = Purple
                         )
@@ -744,8 +892,7 @@ fun ChatScreen(
                     Spacer(Modifier.width(12.dp))
 
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
+                        modifier = Modifier.weight(1f)
                     ) {
 
                         Text(
@@ -754,8 +901,7 @@ fun ChatScreen(
                             fontWeight = FontWeight.Bold,
                             color = Ink,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 24.sp
+                            overflow = TextOverflow.Ellipsis
                         )
 
                         Spacer(Modifier.height(3.dp))
@@ -767,10 +913,8 @@ fun ChatScreen(
                                 "Conversation"
                             },
 
-                            color = Muted,
                             fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            maxLines = 1
+                            color = Muted
                         )
                     }
                 }
@@ -788,10 +932,7 @@ fun ChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .imePadding()
-                        .padding(
-                            horizontal = 10.dp,
-                            vertical = 8.dp
-                        ),
+                        .padding(10.dp),
 
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -810,6 +951,7 @@ fun ChatScreen(
                         },
 
                         shape = RoundedCornerShape(24.dp),
+
                         maxLines = 4,
 
                         colors = OutlinedTextFieldDefaults.colors(
@@ -828,13 +970,11 @@ fun ChatScreen(
                             if (message.isNotBlank()) {
 
                                 state.sendMessage(
-                                    chatId = chatId,
-                                    text = message
+                                    chatId,
+                                    message
                                 )
 
-                                // Functional vibration preference
                                 if (state.vibrationEnabled) {
-
                                     hapticFeedback.performHapticFeedback(
                                         HapticFeedbackType.LongPress
                                     )
@@ -853,7 +993,6 @@ fun ChatScreen(
                             vertical = 15.dp
                         )
                     ) {
-
                         Text("Send")
                     }
                 }
@@ -872,8 +1011,7 @@ fun ChatScreen(
 
                 contentPadding = PaddingValues(16.dp),
 
-                verticalArrangement =
-                    Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
                 items(chat.messages) { item ->
@@ -905,22 +1043,20 @@ fun ChatScreen(
                                 topStart = 18.dp,
                                 topEnd = 18.dp,
 
-                                bottomEnd = if (item.fromMe) {
-                                    4.dp
-                                } else {
-                                    18.dp
-                                },
-
                                 bottomStart = if (item.fromMe) {
                                     18.dp
                                 } else {
                                     4.dp
+                                },
+
+                                bottomEnd = if (item.fromMe) {
+                                    4.dp
+                                } else {
+                                    18.dp
                                 }
                             ),
 
-                            modifier = Modifier.widthIn(
-                                max = 285.dp
-                            )
+                            modifier = Modifier.widthIn(max = 285.dp)
                         ) {
 
                             Text(
@@ -1016,13 +1152,13 @@ fun CreateGroupScreen(
                 Spacer(Modifier.height(24.dp))
 
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth(),
 
                     colors = CardDefaults.cardColors(
                         containerColor = White
                     ),
 
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(22.dp)
                 ) {
 
                     OutlinedTextField(
@@ -1062,8 +1198,7 @@ fun CreateGroupScreen(
                 Spacer(Modifier.height(12.dp))
 
                 Column(
-                    verticalArrangement =
-                        Arrangement.spacedBy(9.dp)
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
 
                     contacts.forEach { contact ->
@@ -1141,9 +1276,7 @@ fun CreateGroupScreen(
                 Button(
                     onClick = {
 
-                        val id = state.createGroup(
-                            name = groupName
-                        )
+                        val id = state.createGroup(groupName)
 
                         onCreated(id)
                     },
@@ -1175,7 +1308,8 @@ fun CreateGroupScreen(
 @Composable
 fun SettingsScreen(
     state: SwiftChatState,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSignOut: () -> Unit
 ) {
 
     var showEditProfile by remember {
@@ -1190,11 +1324,19 @@ fun SettingsScreen(
         mutableStateOf(false)
     }
 
+    var showSignOutConfirmation by remember {
+        mutableStateOf(false)
+    }
+
     var editedName by remember {
         mutableStateOf(state.displayName)
     }
 
     val hapticFeedback = LocalHapticFeedback.current
+
+    val userEmail =
+        FirebaseAuth.getInstance().currentUser?.email
+            ?: "Signed-in account"
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -1222,17 +1364,10 @@ fun SettingsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
 
-                // ----------------------------------
-                // PROFILE SECTION
-                // ----------------------------------
-
                 Box(
                     modifier = Modifier
                         .size(100.dp)
-                        .background(
-                            Lavender,
-                            CircleShape
-                        ),
+                        .background(Lavender, CircleShape),
 
                     contentAlignment = Alignment.Center
                 ) {
@@ -1260,7 +1395,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = "Your personal profile",
+                    text = userEmail,
                     color = Muted,
                     fontSize = 14.sp
                 )
@@ -1275,15 +1410,10 @@ fun SettingsScreen(
 
                     shape = RoundedCornerShape(16.dp)
                 ) {
-
                     Text("Edit Profile")
                 }
 
                 Spacer(Modifier.height(30.dp))
-
-                // ----------------------------------
-                // CHAT PREFERENCES
-                // ----------------------------------
 
                 Text(
                     text = "Chat Preferences",
@@ -1297,11 +1427,12 @@ fun SettingsScreen(
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
 
                     colors = CardDefaults.cardColors(
                         containerColor = White
                     ),
+
+                    shape = RoundedCornerShape(22.dp),
 
                     elevation = CardDefaults.cardElevation(
                         defaultElevation = 2.dp
@@ -1317,23 +1448,19 @@ fun SettingsScreen(
 
                         SettingsToggleRow(
                             title = "Message Previews",
-                            description = "Show recent messages on the home screen",
+                            description = "Show recent messages on Home",
                             checked = state.showMessagePreviews,
-
                             onCheckedChange = {
                                 state.showMessagePreviews = it
                             }
                         )
 
-                        HorizontalDivider(
-                            color = Lavender
-                        )
+                        HorizontalDivider(color = Lavender)
 
                         SettingsToggleRow(
                             title = "Vibration",
-                            description = "Enable haptic feedback in the app",
+                            description = "Enable haptic feedback",
                             checked = state.vibrationEnabled,
-
                             onCheckedChange = {
                                 state.vibrationEnabled = it
                             }
@@ -1343,27 +1470,18 @@ fun SettingsScreen(
 
                             TextButton(
                                 onClick = {
-
                                     hapticFeedback.performHapticFeedback(
                                         HapticFeedbackType.LongPress
                                     )
                                 }
                             ) {
-
-                                Text(
-                                    text = "Test Vibration",
-                                    color = DeepPurple
-                                )
+                                Text("Test Vibration")
                             }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(28.dp))
-
-                // ----------------------------------
-                // APPLICATION OPTIONS
-                // ----------------------------------
 
                 Text(
                     text = "Application",
@@ -1377,22 +1495,16 @@ fun SettingsScreen(
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
 
                     colors = CardDefaults.cardColors(
                         containerColor = White
                     ),
 
-                    elevation = CardDefaults.cardElevation(
-                        defaultElevation = 2.dp
-                    )
+                    shape = RoundedCornerShape(22.dp)
                 ) {
 
-                    Column(
-                        modifier = Modifier.padding(16.dp)
-                    ) {
+                    Column(Modifier.padding(16.dp)) {
 
-                        // About SwiftChat
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1404,38 +1516,28 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
 
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
+                            Column(Modifier.weight(1f)) {
 
                                 Text(
                                     text = "About SwiftChat",
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 16.sp,
                                     color = Ink
                                 )
 
                                 Spacer(Modifier.height(4.dp))
 
                                 Text(
-                                    text = "App information and version",
-                                    color = Muted,
-                                    fontSize = 13.sp
+                                    text = "Application information",
+                                    fontSize = 13.sp,
+                                    color = Muted
                                 )
                             }
 
-                            Text(
-                                text = "›",
-                                fontSize = 26.sp,
-                                color = Purple
-                            )
+                            Text("›", fontSize = 26.sp)
                         }
 
-                        HorizontalDivider(
-                            color = Lavender
-                        )
+                        HorizontalDivider(color = Lavender)
 
-                        // Reset Settings
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1447,14 +1549,11 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
 
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
+                            Column(Modifier.weight(1f)) {
 
                                 Text(
                                     text = "Reset Settings",
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 16.sp,
                                     color = Ink
                                 )
 
@@ -1462,45 +1561,61 @@ fun SettingsScreen(
 
                                 Text(
                                     text = "Restore default preferences",
-                                    color = Muted,
-                                    fontSize = 13.sp
+                                    fontSize = 13.sp,
+                                    color = Muted
                                 )
                             }
 
-                            Text(
-                                text = "›",
-                                fontSize = 26.sp,
-                                color = Purple
-                            )
+                            Text("›", fontSize = 26.sp)
                         }
                     }
+                }
+
+                Spacer(Modifier.height(26.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        showSignOutConfirmation = true
+                    },
+
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+
+                    shape = RoundedCornerShape(18.dp),
+
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color(0xFFB3261E)
+                    )
+                ) {
+
+                    Text(
+                        text = "Sign Out",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Spacer(Modifier.height(30.dp))
 
                 Text(
                     text = "SwiftChat",
-                    color = DeepPurple,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    color = DeepPurple
                 )
 
                 Spacer(Modifier.height(4.dp))
 
                 Text(
                     text = "Version 1.0 • Local Prototype",
-                    color = Muted,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    color = Muted
                 )
-
-                Spacer(Modifier.height(20.dp))
             }
         }
     }
 
-    // --------------------------------------------------
     // EDIT PROFILE DIALOG
-    // --------------------------------------------------
 
     if (showEditProfile) {
 
@@ -1518,8 +1633,7 @@ fun SettingsScreen(
                 Column {
 
                     Text(
-                        text = "Change your display name.",
-                        color = Muted
+                        text = "Change your display name."
                     )
 
                     Spacer(Modifier.height(16.dp))
@@ -1533,14 +1647,13 @@ fun SettingsScreen(
                             }
                         },
 
+                        modifier = Modifier.fillMaxWidth(),
+
                         label = {
                             Text("Display Name")
                         },
 
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-
-                        shape = RoundedCornerShape(14.dp)
+                        singleLine = true
                     )
                 }
             },
@@ -1555,7 +1668,6 @@ fun SettingsScreen(
 
                     enabled = editedName.isNotBlank()
                 ) {
-
                     Text("Save")
                 }
             },
@@ -1567,18 +1679,13 @@ fun SettingsScreen(
                         showEditProfile = false
                     }
                 ) {
-
                     Text("Cancel")
                 }
-            },
-
-            shape = RoundedCornerShape(24.dp)
+            }
         )
     }
 
-    // --------------------------------------------------
-    // ABOUT SWIFTCHAT DIALOG
-    // --------------------------------------------------
+    // ABOUT DIALOG
 
     if (showAbout) {
 
@@ -1596,44 +1703,22 @@ fun SettingsScreen(
                 Column {
 
                     Text(
-                        text = "SwiftChat",
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DeepPurple
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Text(
                         text = "SwiftChat is a lightweight " +
-                                "messaging application designed " +
-                                "for personal conversations " +
-                                "and small group chats."
+                                "messaging app for personal and group chats."
                     )
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Text(
-                        text = "Built With",
-                        fontWeight = FontWeight.Bold
+                        text = "Built using Kotlin, Jetpack Compose, " +
+                                "Material Design 3 and Firebase Authentication."
                     )
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Text(
-                        text = "Kotlin\n" +
-                                "Jetpack Compose\n" +
-                                "Material Design 3"
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = "Version: 1.0\n" +
-                                "Status: Local Prototype",
-
-                        color = Muted,
-                        fontSize = 13.sp
+                        text = "Version 1.0 • Prototype",
+                        color = Muted
                     )
                 }
             },
@@ -1645,18 +1730,13 @@ fun SettingsScreen(
                         showAbout = false
                     }
                 ) {
-
                     Text("Close")
                 }
-            },
-
-            shape = RoundedCornerShape(24.dp)
+            }
         )
     }
 
-    // --------------------------------------------------
-    // RESET SETTINGS CONFIRMATION
-    // --------------------------------------------------
+    // RESET SETTINGS DIALOG
 
     if (showResetConfirmation) {
 
@@ -1670,12 +1750,9 @@ fun SettingsScreen(
             },
 
             text = {
-
                 Text(
-                    text = "This will restore your display " +
-                            "name and preferences to their " +
-                            "default values. Your conversations " +
-                            "will not be deleted."
+                    "This will restore your display name " +
+                            "and preferences. Chats will not be deleted."
                 )
             },
 
@@ -1683,13 +1760,10 @@ fun SettingsScreen(
 
                 TextButton(
                     onClick = {
-
                         state.resetSettings()
-
                         showResetConfirmation = false
                     }
                 ) {
-
                     Text("Reset")
                 }
             },
@@ -1701,18 +1775,62 @@ fun SettingsScreen(
                         showResetConfirmation = false
                     }
                 ) {
-
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // SIGN OUT DIALOG
+
+    if (showSignOutConfirmation) {
+
+        AlertDialog(
+            onDismissRequest = {
+                showSignOutConfirmation = false
+            },
+
+            title = {
+                Text("Sign Out?")
+            },
+
+            text = {
+                Text(
+                    "Are you sure you want to sign out?"
+                )
+            },
+
+            confirmButton = {
+
+                TextButton(
+                    onClick = {
+                        showSignOutConfirmation = false
+                        onSignOut()
+                    }
+                ) {
+                    Text(
+                        "Sign Out",
+                        color = Color(0xFFB3261E)
+                    )
                 }
             },
 
-            shape = RoundedCornerShape(24.dp)
+            dismissButton = {
+
+                TextButton(
+                    onClick = {
+                        showSignOutConfirmation = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
 
 // --------------------------------------------------
-// REUSABLE SETTINGS TOGGLE ROW
+// SETTINGS TOGGLE
 // --------------------------------------------------
 
 @Composable
@@ -1750,8 +1868,7 @@ private fun SettingsToggleRow(
             Text(
                 text = description,
                 fontSize = 13.sp,
-                color = Muted,
-                lineHeight = 19.sp
+                color = Muted
             )
         }
 
