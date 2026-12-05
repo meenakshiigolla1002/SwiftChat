@@ -2,27 +2,34 @@
 package com.example.swiftchat.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.swiftchat.SwiftChatState
 
+import com.example.swiftchat.SwiftChatState
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 
 // --------------------------------------------------
-// HOME PAGE COLOUR PALETTE
+// COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -43,24 +50,163 @@ private val PageGradient = Brush.verticalGradient(
 )
 
 // --------------------------------------------------
+// FIRESTORE CONTACT MODEL
+// --------------------------------------------------
+
+private data class SavedContact(
+    val id: String,
+    val name: String,
+    val phone: String
+)
+
+// --------------------------------------------------
 // HOME PAGE
 // --------------------------------------------------
 
+@Suppress("UNUSED_PARAMETER")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomePage(
     state: SwiftChatState,
     onChatClick: (Int) -> Unit,
     onNewGroup: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onContactClick: (String) -> Unit = {}
 ) {
+
+    // --------------------------------------------------
+    // FIREBASE USER
+    // --------------------------------------------------
+
+    val isPreview = LocalInspectionMode.current
+
+    val userId = if (isPreview) {
+        null
+    } else {
+        FirebaseAuth.getInstance().currentUser?.uid
+    }
+
+    // --------------------------------------------------
+    // CONTACT STATES
+    // --------------------------------------------------
+
+    var contacts by remember(userId) {
+        mutableStateOf<List<SavedContact>>(emptyList())
+    }
+
+    var isLoading by remember(userId) {
+        mutableStateOf(userId != null)
+    }
+
+    var loadError by remember(userId) {
+        mutableStateOf<String?>(null)
+    }
+
+    // --------------------------------------------------
+    // SAVE CONTACT DIALOG STATES
+    // --------------------------------------------------
+
+    var showAddContact by remember {
+        mutableStateOf(false)
+    }
+
+    var contactName by remember {
+        mutableStateOf("")
+    }
+
+    var contactPhone by remember {
+        mutableStateOf("")
+    }
+
+    var isSaving by remember {
+        mutableStateOf(false)
+    }
+
+    var saveError by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    // --------------------------------------------------
+    // LOAD CONTACTS FROM FIRESTORE
+    // --------------------------------------------------
+
+    DisposableEffect(userId) {
+
+        if (userId == null) {
+
+            isLoading = false
+
+            onDispose { }
+
+        } else {
+
+            val listener = FirebaseFirestore
+                .getInstance()
+                .collection("users")
+                .document(userId)
+                .collection("contacts")
+                .addSnapshotListener { snapshot, error ->
+
+                    isLoading = false
+
+                    if (error != null) {
+
+                        loadError =
+                            error.localizedMessage
+                                ?: "Unable to load contacts."
+
+                        return@addSnapshotListener
+                    }
+
+                    loadError = null
+
+                    contacts = snapshot?.documents
+                        ?.mapNotNull { document ->
+
+                            val name =
+                                document.getString("name")
+
+                            val phone =
+                                document.getString("phone")
+
+                            if (
+                                name.isNullOrBlank() ||
+                                phone.isNullOrBlank()
+                            ) {
+
+                                null
+
+                            } else {
+
+                                SavedContact(
+                                    id = document.id,
+                                    name = name,
+                                    phone = phone
+                                )
+                            }
+                        }
+                        ?.sortedBy {
+                            it.name.lowercase()
+                        }
+                        ?: emptyList()
+                }
+
+            onDispose {
+                listener.remove()
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // HOME SCREEN UI
+    // --------------------------------------------------
 
     Scaffold(
         containerColor = Color.Transparent,
 
-        // ------------------------------------------
+        // --------------------------------------------------
         // TOP APP BAR
-        // ------------------------------------------
+        // --------------------------------------------------
 
         topBar = {
 
@@ -83,8 +229,7 @@ fun HomePage(
 
                         Text(
                             text = "Settings ⚙",
-                            color = DeepPurple,
-                            fontWeight = FontWeight.Medium
+                            color = DeepPurple
                         )
                     }
                 },
@@ -95,27 +240,61 @@ fun HomePage(
             )
         },
 
-        // ------------------------------------------
-        // CREATE GROUP BUTTON
-        // ------------------------------------------
+        // --------------------------------------------------
+        // FLOATING BUTTONS
+        // --------------------------------------------------
 
         floatingActionButton = {
 
-            ExtendedFloatingActionButton(
-                onClick = onNewGroup,
+            Column(
+                horizontalAlignment = Alignment.End,
 
-                containerColor = Purple,
-                contentColor = White,
-
-                shape = RoundedCornerShape(20.dp)
+                verticalArrangement =
+                    Arrangement.spacedBy(10.dp)
             ) {
 
-                Text(
-                    text = "＋ New Group",
-                    fontWeight = FontWeight.SemiBold
-                )
+                // NEW GROUP BUTTON
+
+                OutlinedButton(
+                    onClick = onNewGroup,
+
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = White
+                    )
+                ) {
+
+                    Text(
+                        text = "＋ New Group",
+                        color = DeepPurple
+                    )
+                }
+
+                // SAVE CONTACT BUTTON
+
+                ExtendedFloatingActionButton(
+                    onClick = {
+
+                        contactName = ""
+                        contactPhone = ""
+                        saveError = null
+
+                        showAddContact = true
+                    },
+
+                    containerColor = Purple,
+                    contentColor = White,
+
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+
+                    Text(
+                        text = "＋ Save Contact",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
+
     ) { padding ->
 
         Box(
@@ -130,9 +309,9 @@ fun HomePage(
                     .padding(padding)
             ) {
 
-                // ----------------------------------
+                // --------------------------------------------------
                 // PAGE HEADING
-                // ----------------------------------
+                // --------------------------------------------------
 
                 Column(
                     modifier = Modifier.padding(
@@ -144,7 +323,7 @@ fun HomePage(
                 ) {
 
                     Text(
-                        text = "Your conversations",
+                        text = "Your contacts",
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         color = Ink
@@ -153,125 +332,221 @@ fun HomePage(
                     Spacer(Modifier.height(5.dp))
 
                     Text(
-                        text = "Stay close to your favourite people",
+                        text = "Contacts saved in SwiftChat",
                         color = Muted,
                         fontSize = 14.sp
                     )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        text = "${contacts.size} saved contacts",
+                        color = Purple,
+                        fontSize = 13.sp
+                    )
                 }
 
-                // ----------------------------------
-                // CHAT LIST
-                // ----------------------------------
+                // --------------------------------------------------
+                // LOADING CONTACTS
+                // --------------------------------------------------
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                if (isLoading) {
 
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        bottom = 105.dp
-                    ),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
 
-                    verticalArrangement =
-                        Arrangement.spacedBy(12.dp)
-                ) {
+                        contentAlignment = Alignment.Center
+                    ) {
 
-                    items(
-                        items = state.chats,
-                        key = { it.id }
-                    ) { chat ->
+                        CircularProgressIndicator(
+                            color = Purple
+                        )
+                    }
 
-                        Card(
-                            onClick = {
-                                onChatClick(chat.id)
-                            },
+                } else if (loadError != null) {
 
-                            modifier = Modifier.fillMaxWidth(),
+                    // --------------------------------------------------
+                    // FIRESTORE ERROR
+                    // --------------------------------------------------
 
-                            shape = RoundedCornerShape(22.dp),
+                    Text(
+                        text = "Unable to load contacts: $loadError",
 
-                            colors = CardDefaults.cardColors(
-                                containerColor = White
-                            ),
+                        modifier = Modifier.padding(20.dp),
 
-                            elevation = CardDefaults.cardElevation(
-                                defaultElevation = 2.dp
-                            )
-                        ) {
+                        color = MaterialTheme.colorScheme.error
+                    )
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                } else if (contacts.isEmpty()) {
 
-                                verticalAlignment =
-                                    Alignment.CenterVertically
+                    // --------------------------------------------------
+                    // EMPTY CONTACT LIST
+                    // --------------------------------------------------
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+
+                        horizontalAlignment =
+                            Alignment.CenterHorizontally
+                    ) {
+
+                        Text(
+                            text = "👤",
+                            fontSize = 48.sp
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Text(
+                            text = "No saved contacts yet",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Ink
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            text = "Tap Save Contact to add your first contact.",
+                            color = Muted,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                } else {
+
+                    // --------------------------------------------------
+                    // FIRESTORE CONTACT LIST
+                    // --------------------------------------------------
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = 145.dp
+                        ),
+
+                        verticalArrangement =
+                            Arrangement.spacedBy(12.dp)
+                    ) {
+
+                        items(
+                            items = contacts,
+                            key = { it.id }
+                        ) { contact ->
+
+                            // ------------------------------------------
+                            // CLICKABLE CONTACT CARD
+                            // ------------------------------------------
+
+                            Card(
+                                onClick = {
+
+                                    // Open the Chat Screen using
+                                    // the selected contact's phone.
+                                    //
+                                    // MainActivity handles navigation.
+
+                                    onContactClick(contact.phone)
+                                },
+
+                                modifier = Modifier.fillMaxWidth(),
+
+                                shape = RoundedCornerShape(22.dp),
+
+                                colors = CardDefaults.cardColors(
+                                    containerColor = White
+                                ),
+
+                                elevation = CardDefaults.cardElevation(
+                                    defaultElevation = 2.dp
+                                )
                             ) {
 
-                                // ----------------------
-                                // CONTACT AVATAR
-                                // ----------------------
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
 
-                                HomeChatAvatar(
-                                    name = chat.name,
-                                    isGroup = chat.isGroup
-                                )
-
-                                Spacer(Modifier.width(14.dp))
-
-                                // ----------------------
-                                // NAME AND MESSAGE PREVIEW
-                                // ----------------------
-
-                                Column(
-                                    modifier = Modifier.weight(1f)
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
                                 ) {
 
+                                    // ----------------------------------
+                                    // CONTACT AVATAR
+                                    // ----------------------------------
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .background(
+                                                Lavender,
+                                                CircleShape
+                                            ),
+
+                                        contentAlignment =
+                                            Alignment.Center
+                                    ) {
+
+                                        Text(
+                                            text = contact.name
+                                                .take(1)
+                                                .uppercase(),
+
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DeepPurple
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(14.dp))
+
+                                    // ----------------------------------
+                                    // CONTACT NAME AND NUMBER
+                                    // ----------------------------------
+
+                                    Column(
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+
+                                        Text(
+                                            text = contact.name,
+
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Ink,
+
+                                            maxLines = 1,
+
+                                            overflow =
+                                                TextOverflow.Ellipsis
+                                        )
+
+                                        Spacer(Modifier.height(5.dp))
+
+                                        Text(
+                                            text = contact.phone,
+                                            fontSize = 13.sp,
+                                            color = Muted
+                                        )
+                                    }
+
+                                    // ----------------------------------
+                                    // CHAT NAVIGATION ARROW
+                                    // ----------------------------------
+
                                     Text(
-                                        text = chat.name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        color = Ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    Spacer(Modifier.height(5.dp))
-
-                                    // Message preview setting
-                                    // is connected to Settings.
-
-                                    Text(
-                                        text = if (
-                                            state.showMessagePreviews
-                                        ) {
-
-                                            chat.messages
-                                                .lastOrNull()
-                                                ?.text
-                                                ?: "No messages yet"
-
-                                        } else {
-
-                                            "Message preview hidden"
-                                        },
-
-                                        color = Muted,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "›",
+                                        fontSize = 30.sp,
+                                        color = Purple
                                     )
                                 }
-
-                                // ----------------------
-                                // NAVIGATION ARROW
-                                // ----------------------
-
-                                Text(
-                                    text = "›",
-                                    fontSize = 30.sp,
-                                    color = Purple
-                                )
                             }
                         }
                     }
@@ -279,48 +554,241 @@ fun HomePage(
             }
         }
     }
-}
 
-// --------------------------------------------------
-// REUSABLE HOME PAGE AVATAR
-// --------------------------------------------------
+    // --------------------------------------------------
+    // SAVE CONTACT DIALOG
+    // --------------------------------------------------
 
-@Composable
-private fun HomeChatAvatar(
-    name: String,
-    isGroup: Boolean
-) {
+    if (showAddContact) {
 
-    Box(
-        modifier = Modifier
-            .size(54.dp)
-            .background(
-                color = Lavender,
-                shape = CircleShape
-            ),
+        AlertDialog(
+            onDismissRequest = {
 
-        contentAlignment = Alignment.Center
-    ) {
-
-        Text(
-            text = if (isGroup) {
-                "👥"
-            } else {
-                name.take(1).uppercase()
+                if (!isSaving) {
+                    showAddContact = false
+                }
             },
 
-            fontSize = if (isGroup) 23.sp else 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = DeepPurple
+            title = {
+
+                Text(
+                    text = "Save Contact",
+                    color = DeepPurple,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+
+            text = {
+
+                Column {
+
+                    Text(
+                        text = "Enter the contact's details.",
+                        color = Muted
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+
+                    // ----------------------------------
+                    // CONTACT NAME
+                    // ----------------------------------
+
+                    OutlinedTextField(
+                        value = contactName,
+
+                        onValueChange = {
+                            contactName = it
+                            saveError = null
+                        },
+
+                        label = {
+                            Text("Contact Name")
+                        },
+
+                        placeholder = {
+                            Text("Enter name")
+                        },
+
+                        singleLine = true,
+
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // ----------------------------------
+                    // PHONE NUMBER
+                    // ----------------------------------
+
+                    OutlinedTextField(
+                        value = contactPhone,
+
+                        onValueChange = {
+                            contactPhone = it
+                            saveError = null
+                        },
+
+                        label = {
+                            Text("Phone Number")
+                        },
+
+                        placeholder = {
+                            Text("e.g. +447123456789")
+                        },
+
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone
+                        ),
+
+                        singleLine = true,
+
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // ----------------------------------
+                    // SAVE ERROR MESSAGE
+                    // ----------------------------------
+
+                    if (saveError != null) {
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            text = saveError.orEmpty(),
+
+                            color =
+                                MaterialTheme.colorScheme.error,
+
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+
+            confirmButton = {
+
+                Button(
+                    enabled = !isSaving,
+
+                    onClick = {
+
+                        val name = contactName.trim()
+
+                        // Normalise phone number.
+
+                        val phone = contactPhone.trim()
+                            .replace(
+                                Regex("[\\s()\\-]"),
+                                ""
+                            )
+
+                        // Simple phone number validation.
+
+                        val validPhone =
+                            Regex("^\\+?[0-9]{7,15}$")
+                                .matches(phone)
+
+                        when {
+
+                            name.isBlank() -> {
+
+                                saveError =
+                                    "Please enter a contact name."
+                            }
+
+                            !validPhone -> {
+
+                                saveError =
+                                    "Enter a valid phone number (7–15 digits)."
+                            }
+
+                            userId == null -> {
+
+                                saveError =
+                                    "Please sign in before saving contacts."
+                            }
+
+                            else -> {
+
+                                isSaving = true
+                                saveError = null
+
+                                // Save under the signed-in
+                                // user's contacts collection.
+
+                                FirebaseFirestore
+                                    .getInstance()
+                                    .collection("users")
+                                    .document(userId)
+                                    .collection("contacts")
+                                    .document(phone)
+                                    .set(
+                                        mapOf(
+                                            "name" to name,
+                                            "phone" to phone
+                                        )
+                                    )
+
+                                    .addOnSuccessListener {
+
+                                        isSaving = false
+                                        showAddContact = false
+
+                                        contactName = ""
+                                        contactPhone = ""
+                                    }
+
+                                    .addOnFailureListener { error ->
+
+                                        isSaving = false
+
+                                        saveError =
+                                            error.localizedMessage
+                                                ?: "Unable to save contact."
+                                    }
+                            }
+                        }
+                    }
+                ) {
+
+                    if (isSaving) {
+
+                        Text("Saving...")
+
+                    } else {
+
+                        Text("Save")
+                    }
+                }
+            },
+
+            dismissButton = {
+
+                TextButton(
+                    enabled = !isSaving,
+
+                    onClick = {
+                        showAddContact = false
+                    }
+                ) {
+
+                    Text("Cancel")
+                }
+            },
+
+            shape = RoundedCornerShape(24.dp)
         )
     }
 }
 
+// --------------------------------------------------
+// JETPACK COMPOSE PREVIEW
+// --------------------------------------------------
 
 @Preview(
+    name = "SwiftChat Home Screen",
     showBackground = true,
-    showSystemUi = true,
-    name = "SwiftChat Home Screen"
+    showSystemUi = true
 )
 @Composable
 fun HomePagePreview() {
@@ -332,8 +800,8 @@ fun HomePagePreview() {
 
             onChatClick = {},
             onNewGroup = {},
-            onSettings = {}
+            onSettings = {},
+            onContactClick = {}
         )
     }
 }
-

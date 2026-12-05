@@ -8,20 +8,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
 import com.example.swiftchat.SwiftChatState
-import androidx.compose.ui.tooling.preview.Preview
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 
 // --------------------------------------------------
-// CREATE GROUP COLOUR PALETTE
+// COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -42,6 +48,16 @@ private val PageGradient = Brush.verticalGradient(
 )
 
 // --------------------------------------------------
+// FIRESTORE CONTACT MODEL
+// --------------------------------------------------
+
+private data class GroupContact(
+    val id: String,
+    val name: String,
+    val phone: String
+)
+
+// --------------------------------------------------
 // CREATE GROUP SCREEN
 // --------------------------------------------------
 
@@ -53,23 +69,113 @@ fun CreateGroupScreen(
     onCreated: (Int) -> Unit
 ) {
 
-    // Group name entered by the user
+    // Group name
+
     var groupName by remember {
         mutableStateOf("")
     }
 
-    // Temporary contacts until Firebase is connected
-    val contacts = listOf(
-        "Alex",
-        "Priya",
-        "Sam",
-        "Jordan"
-    )
+    // Avoid Firebase calls during Compose Preview.
 
-    // Selected group participants
-    val selected = remember {
+    val isPreview = LocalInspectionMode.current
+
+    val userId = if (isPreview) {
+        null
+    } else {
+        FirebaseAuth.getInstance().currentUser?.uid
+    }
+
+    // Contacts loaded from Firestore.
+
+    var contacts by remember(userId) {
+        mutableStateOf<List<GroupContact>>(emptyList())
+    }
+
+    // Selected contact IDs.
+
+    val selected = remember(userId) {
         mutableStateListOf<String>()
     }
+
+    var isLoading by remember(userId) {
+        mutableStateOf(userId != null)
+    }
+
+    var loadError by remember(userId) {
+        mutableStateOf<String?>(null)
+    }
+
+    // --------------------------------------------------
+    // LOAD SAVED CONTACTS FROM FIRESTORE
+    // --------------------------------------------------
+
+    DisposableEffect(userId) {
+
+        if (userId == null) {
+
+            onDispose { }
+
+        } else {
+
+            val listener = FirebaseFirestore
+                .getInstance()
+                .collection("users")
+                .document(userId)
+                .collection("contacts")
+                .addSnapshotListener { snapshot, error ->
+
+                    isLoading = false
+
+                    if (error != null) {
+
+                        loadError = error.localizedMessage
+                            ?: "Unable to load contacts."
+
+                        return@addSnapshotListener
+                    }
+
+                    loadError = null
+
+                    contacts = snapshot?.documents
+                        ?.mapNotNull { document ->
+
+                            val name =
+                                document.getString("name")
+
+                            val phone =
+                                document.getString("phone")
+
+                            if (
+                                name.isNullOrBlank() ||
+                                phone.isNullOrBlank()
+                            ) {
+
+                                null
+
+                            } else {
+
+                                GroupContact(
+                                    id = document.id,
+                                    name = name,
+                                    phone = phone
+                                )
+                            }
+                        }
+                        ?.sortedBy {
+                            it.name.lowercase()
+                        }
+                        ?: emptyList()
+                }
+
+            onDispose {
+                listener.remove()
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // SCREEN UI
+    // --------------------------------------------------
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -109,6 +215,7 @@ fun CreateGroupScreen(
                 )
             )
         }
+
     ) { padding ->
 
         Box(
@@ -130,7 +237,7 @@ fun CreateGroupScreen(
             ) {
 
                 // ----------------------------------
-                // PAGE INTRODUCTION
+                // INTRODUCTION
                 // ----------------------------------
 
                 Text(
@@ -196,7 +303,7 @@ fun CreateGroupScreen(
                 Spacer(Modifier.height(24.dp))
 
                 // ----------------------------------
-                // PARTICIPANTS
+                // SELECT PARTICIPANTS
                 // ----------------------------------
 
                 Text(
@@ -216,73 +323,199 @@ fun CreateGroupScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
+                // ----------------------------------
+                // CONTACT LOADING
+                // ----------------------------------
 
-                    contacts.forEach { contact ->
+                if (isLoading) {
 
-                        val checked = contact in selected
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(30.dp),
 
-                        Card(
+                        contentAlignment = Alignment.Center
+                    ) {
+
+                        CircularProgressIndicator(
+                            color = Purple
+                        )
+                    }
+
+                } else if (loadError != null) {
+
+                    Text(
+                        text = "Unable to load contacts: $loadError",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 14.sp
+                    )
+
+                } else if (contacts.isEmpty()) {
+
+                    // ----------------------------------
+                    // NO SAVED CONTACTS
+                    // ----------------------------------
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+
+                        shape = RoundedCornerShape(20.dp),
+
+                        colors = CardDefaults.cardColors(
+                            containerColor = White
+                        )
+                    ) {
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (checked) {
-                                        selected.remove(contact)
-                                    } else {
-                                        selected.add(contact)
-                                    }
-                                },
+                                .padding(24.dp),
 
-                            shape = RoundedCornerShape(18.dp),
-
-                            colors = CardDefaults.cardColors(
-                                containerColor = White
-                            ),
-
-                            elevation = CardDefaults.cardElevation(
-                                defaultElevation = 1.dp
-                            )
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally
                         ) {
 
-                            Row(
+                            Text(
+                                text = "👥",
+                                fontSize = 42.sp
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Text(
+                                text = "No saved contacts",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = Ink
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Text(
+                                text = "Save contacts from the Home Screen " +
+                                        "to select them for a group.",
+
+                                color = Muted,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                } else {
+
+                    // ----------------------------------
+                    // FIRESTORE CONTACT LIST
+                    // ----------------------------------
+
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(9.dp)
+                    ) {
+
+                        contacts.forEach { contact ->
+
+                            val checked =
+                                contact.id in selected
+
+                            Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(
-                                        horizontal = 12.dp,
-                                        vertical = 7.dp
-                                    ),
+                                    .clickable {
 
-                                verticalAlignment = Alignment.CenterVertically
+                                        if (checked) {
+
+                                            selected.remove(
+                                                contact.id
+                                            )
+
+                                        } else {
+
+                                            selected.add(
+                                                contact.id
+                                            )
+                                        }
+                                    },
+
+                                shape = RoundedCornerShape(18.dp),
+
+                                colors = CardDefaults.cardColors(
+                                    containerColor = White
+                                ),
+
+                                elevation = CardDefaults.cardElevation(
+                                    defaultElevation = 1.dp
+                                )
                             ) {
 
-                                // Contact avatar
-                                GroupContactAvatar(contact)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            horizontal = 12.dp,
+                                            vertical = 7.dp
+                                        ),
 
-                                Spacer(Modifier.width(12.dp))
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
+                                ) {
 
-                                Text(
-                                    text = contact,
-                                    modifier = Modifier.weight(1f),
-                                    color = Ink,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 16.sp
-                                )
+                                    // CONTACT AVATAR
 
-                                Checkbox(
-                                    checked = checked,
+                                    GroupContactAvatar(
+                                        name = contact.name
+                                    )
 
-                                    onCheckedChange = { isSelected ->
-                                        if (isSelected) {
-                                            if (contact !in selected) {
-                                                selected.add(contact)
-                                            }
-                                        } else {
-                                            selected.remove(contact)
-                                        }
+                                    Spacer(Modifier.width(12.dp))
+
+                                    // CONTACT DETAILS
+
+                                    Column(
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+
+                                        Text(
+                                            text = contact.name,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 16.sp,
+                                            color = Ink
+                                        )
+
+                                        Spacer(Modifier.height(4.dp))
+
+                                        Text(
+                                            text = contact.phone,
+                                            fontSize = 13.sp,
+                                            color = Muted
+                                        )
                                     }
-                                )
+
+                                    // CONTACT CHECKBOX
+
+                                    Checkbox(
+                                        checked = checked,
+
+                                        onCheckedChange = { isSelected ->
+
+                                            if (isSelected) {
+
+                                                if (
+                                                    contact.id !in selected
+                                                ) {
+
+                                                    selected.add(
+                                                        contact.id
+                                                    )
+                                                }
+
+                                            } else {
+
+                                                selected.remove(
+                                                    contact.id
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -297,6 +530,8 @@ fun CreateGroupScreen(
                 Button(
                     onClick = {
 
+                        // Keep existing local group creation.
+
                         val id = state.createGroup(
                             name = groupName.trim()
                         )
@@ -305,7 +540,11 @@ fun CreateGroupScreen(
                     },
 
                     enabled = groupName.isNotBlank() &&
-                            selected.isNotEmpty(),
+                            selected.any { selectedId ->
+                                contacts.any { contact ->
+                                    contact.id == selectedId
+                                }
+                            },
 
                     modifier = Modifier
                         .fillMaxWidth()
@@ -360,6 +599,9 @@ private fun GroupContactAvatar(
     }
 }
 
+// --------------------------------------------------
+// JETPACK COMPOSE PREVIEW
+// --------------------------------------------------
 
 @Preview(
     name = "SwiftChat Create Group",
@@ -377,10 +619,8 @@ fun CreateGroupScreenPreview() {
 
         CreateGroupScreen(
             state = previewState,
-
             onBack = {},
             onCreated = {}
         )
     }
 }
-

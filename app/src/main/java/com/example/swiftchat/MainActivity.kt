@@ -1,7 +1,9 @@
 
 package com.example.swiftchat
 
+import android.net.Uri
 import android.os.Bundle
+
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -29,7 +32,8 @@ import androidx.navigation.navArgument
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 
-// Separate application screens
+// SEPARATE SCREENS
+
 import com.example.swiftchat.ui.screens.HomePage
 import com.example.swiftchat.ui.screens.ChatScreen
 import com.example.swiftchat.ui.screens.CreateGroupScreen
@@ -63,11 +67,10 @@ private val SplashGradient = Brush.verticalGradient(
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+
         super.onCreate(savedInstanceState)
 
-        // Initialise Firebase.
-        // If configuration is missing, the app displays
-        // an error instead of crashing after the splash.
+        // Initialise Firebase
 
         val firebaseReady =
             FirebaseApp.initializeApp(applicationContext) != null
@@ -85,8 +88,7 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
 
-                // Shared temporary application state.
-                // This model is stored in SwiftChatState.kt.
+                // Shared application state
 
                 var state by remember {
                     mutableStateOf(SwiftChatState())
@@ -177,7 +179,8 @@ fun SwiftChatApp(
             ) {
 
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment =
+                        Alignment.CenterHorizontally
                 ) {
 
                     Text(
@@ -207,7 +210,7 @@ fun SwiftChatApp(
         }
 
         // ------------------------------------------
-        // 3. SIGN IN / SIGN UP
+        // 3. SIGN IN / SIGN UP SCREEN
         // ------------------------------------------
 
         composable("signin") {
@@ -234,19 +237,24 @@ fun SwiftChatApp(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Firebase configuration is missing.")
+
+                    Text(
+                        text = "Firebase configuration is missing."
+                    )
                 }
             }
         }
 
         // ------------------------------------------
-        // 4. HOME PAGE
+        // 4. HOME SCREEN
         // ------------------------------------------
 
         composable("home") {
 
             HomePage(
                 state = state,
+
+                // Existing local conversation navigation
 
                 onChatClick = { chatId ->
 
@@ -255,6 +263,8 @@ fun SwiftChatApp(
                     )
                 },
 
+                // Create group
+
                 onNewGroup = {
 
                     navController.navigate(
@@ -262,17 +272,28 @@ fun SwiftChatApp(
                     )
                 },
 
+                // Settings
+
                 onSettings = {
 
                     navController.navigate(
                         "settings"
+                    )
+                },
+
+                // NEW: OPEN A SAVED FIRESTORE CONTACT
+
+                onContactClick = { phone ->
+
+                    navController.navigate(
+                        "contact_chat/${Uri.encode(phone)}"
                     )
                 }
             )
         }
 
         // ------------------------------------------
-        // 5. CHAT SCREEN
+        // 5. EXISTING LOCAL CHAT / GROUP CHAT
         // ------------------------------------------
 
         composable(
@@ -299,7 +320,40 @@ fun SwiftChatApp(
         }
 
         // ------------------------------------------
-        // 6. CREATE GROUP SCREEN
+        // 6. NEW: FIRESTORE SAVED CONTACT CHAT
+        // ------------------------------------------
+
+        composable(
+            route = "contact_chat/{phone}",
+
+            arguments = listOf(
+                navArgument("phone") {
+                    type = NavType.StringType
+                }
+            )
+        ) { entry ->
+
+            // Retrieve the saved contact's phone number
+
+            val phone =
+                entry.arguments
+                    ?.getString("phone")
+                    .orEmpty()
+
+            // Open Chat Screen using the phone number
+
+            ChatScreen(
+                state = state,
+                contactPhone = phone,
+
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        // ------------------------------------------
+        // 7. CREATE GROUP SCREEN
         // ------------------------------------------
 
         composable("new_group") {
@@ -324,7 +378,7 @@ fun SwiftChatApp(
         }
 
         // ------------------------------------------
-        // 7. SETTINGS SCREEN
+        // 8. SETTINGS SCREEN
         // ------------------------------------------
 
         composable("settings") {
@@ -338,13 +392,16 @@ fun SwiftChatApp(
 
                 onSignOut = {
 
-                    // Sign out from Firebase.
+                    // Sign out of Firebase
+
                     FirebaseAuth.getInstance().signOut()
 
-                    // Clear current local chat data.
+                    // Clear temporary local app state
+
                     onSessionReset()
 
-                    // Navigate to Sign In.
+                    // Navigate to Sign In screen
+
                     navController.navigate("signin") {
 
                         popUpTo("home") {
@@ -368,7 +425,8 @@ fun SplashScreen(
     onFinished: () -> Unit
 ) {
 
-    // Show splash screen for 1.5 seconds.
+    // Splash duration: 1.5 seconds
+
     LaunchedEffect(Unit) {
 
         delay(1500)
@@ -420,7 +478,7 @@ fun SplashScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Tagline
+            // Application tagline
 
             Text(
                 text = "Connect. Chat. Share.",
@@ -438,5 +496,25 @@ fun SplashScreen(
                 modifier = Modifier.size(28.dp)
             )
         }
+    }
+}
+
+// --------------------------------------------------
+// JETPACK COMPOSE SPLASH PREVIEW
+// --------------------------------------------------
+
+@Preview(
+    name = "SwiftChat Splash Screen",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun SplashScreenPreview() {
+
+    MaterialTheme {
+
+        SplashScreen(
+            onFinished = {}
+        )
     }
 }
