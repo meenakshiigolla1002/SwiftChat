@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.platform.LocalInspectionMode
+
 import com.example.swiftchat.SwiftChatState
 import com.google.firebase.auth.FirebaseAuth
 
@@ -84,9 +87,12 @@ fun SettingsScreen(
     val hapticFeedback = LocalHapticFeedback.current
 
     // Current Firebase account
-    val userEmail =
+    val userEmail = if (LocalInspectionMode.current) {
+        "preview@swiftchat.com"
+    } else {
         FirebaseAuth.getInstance().currentUser?.email
             ?: "Signed-in account"
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -797,3 +803,30 @@ private fun SettingsOptionRow(
         )
     }
 }
+
+
+@Preview(
+    name = "SwiftChat Settings Screen",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun SettingsScreenPreview() {
+
+    val previewState = remember {
+        SwiftChatState()
+    }
+
+    MaterialTheme {
+
+        SettingsScreen(
+            state = previewState,
+
+            onBack = {},
+            onSignOut = {}
+        )
+    }
+}
+
+
+

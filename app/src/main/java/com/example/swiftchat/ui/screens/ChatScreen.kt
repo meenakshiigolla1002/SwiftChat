@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swiftchat.SwiftChatState
+import androidx.compose.ui.tooling.preview.Preview
 
 // --------------------------------------------------
 // CHAT SCREEN COLOUR PALETTE
@@ -421,3 +422,28 @@ private fun ChatContactAvatar(
         )
     }
 }
+
+
+@Preview(
+    name = "SwiftChat Chat Screen",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun ChatScreenPreview() {
+
+    val previewState = remember {
+        SwiftChatState()
+    }
+
+    MaterialTheme {
+
+        ChatScreen(
+            state = previewState,
+            chatId = 1,
+
+            onBack = {}
+        )
+    }
+}
+

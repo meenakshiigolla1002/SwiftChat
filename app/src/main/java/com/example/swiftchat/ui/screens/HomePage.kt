@@ -2,6 +2,7 @@
 package com.example.swiftchat.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swiftchat.SwiftChatState
+
 
 // --------------------------------------------------
 // HOME PAGE COLOUR PALETTE
@@ -313,3 +315,25 @@ private fun HomeChatAvatar(
         )
     }
 }
+
+
+@Preview(
+    showBackground = true,
+    showSystemUi = true,
+    name = "SwiftChat Home Screen"
+)
+@Composable
+fun HomePagePreview() {
+
+    MaterialTheme {
+
+        HomePage(
+            state = SwiftChatState(),
+
+            onChatClick = {},
+            onNewGroup = {},
+            onSettings = {}
+        )
+    }
+}
+

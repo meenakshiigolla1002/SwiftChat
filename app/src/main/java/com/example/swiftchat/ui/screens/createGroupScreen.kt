@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.swiftchat.SwiftChatState
+import androidx.compose.ui.tooling.preview.Preview
 
 // --------------------------------------------------
 // CREATE GROUP COLOUR PALETTE
@@ -358,3 +359,28 @@ private fun GroupContactAvatar(
         )
     }
 }
+
+
+@Preview(
+    name = "SwiftChat Create Group",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun CreateGroupScreenPreview() {
+
+    val previewState = remember {
+        SwiftChatState()
+    }
+
+    MaterialTheme {
+
+        CreateGroupScreen(
+            state = previewState,
+
+            onBack = {},
+            onCreated = {}
+        )
+    }
+}
+
