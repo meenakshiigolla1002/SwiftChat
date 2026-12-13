@@ -8,8 +8,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -25,11 +27,14 @@ import androidx.compose.ui.unit.sp
 
 import com.example.swiftchat.ChatMessage
 import com.example.swiftchat.SwiftChatState
+
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 
 // --------------------------------------------------
-// COLOURS
+// SWIFTCHAT COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -42,7 +47,7 @@ private val Muted = Color(0xFF777188)
 private val White = Color.White
 
 private val PageGradient = Brush.verticalGradient(
-    listOf(
+    colors = listOf(
         HeaderBackground,
         PageBackground,
         Color(0xFFFCFBFF)
@@ -61,40 +66,74 @@ fun ChatScreen(
     onBack: () -> Unit
 ) {
 
+    // --------------------------------------------------
+    // FIREBASE USER
+    // --------------------------------------------------
+
+    // Avoid connecting to Firebase during Compose Preview.
+
     val isPreview = LocalInspectionMode.current
 
-    // Existing local chats and groups.
+    val userId = if (isPreview) {
+        null
+    } else {
+        FirebaseAuth.getInstance().currentUser?.uid
+    }
+
+    // --------------------------------------------------
+    // EXISTING LOCAL CHAT / GROUP
+    // --------------------------------------------------
+
     val localChat = if (contactPhone == null) {
         state.chats.find { it.id == chatId }
     } else {
         null
     }
 
-    // Saved contact information from Firestore.
-    var savedContactName by remember(contactPhone) {
+    // --------------------------------------------------
+    // SAVED CONTACT STATES
+    // --------------------------------------------------
+
+    var savedContactName by remember(contactPhone, userId) {
         mutableStateOf(
             if (isPreview) "Saved Contact" else ""
         )
     }
 
-    var contactLoading by remember(contactPhone) {
+    var contactLoading by remember(contactPhone, userId) {
         mutableStateOf(
-            contactPhone != null && !isPreview
+            contactPhone != null && !isPreview && userId != null
         )
     }
 
-    var contactExists by remember(contactPhone) {
+    var contactExists by remember(contactPhone, userId) {
         mutableStateOf(isPreview)
     }
 
-    var contactError by remember(contactPhone) {
+    var contactError by remember(contactPhone, userId) {
         mutableStateOf<String?>(null)
     }
 
-    val userId = if (isPreview) {
-        null
-    } else {
-        FirebaseAuth.getInstance().currentUser?.uid
+    // --------------------------------------------------
+    // FIRESTORE MESSAGE STATES
+    // --------------------------------------------------
+
+    var savedContactMessages by remember(contactPhone, userId) {
+        mutableStateOf<List<ChatMessage>>(emptyList())
+    }
+
+    var messagesLoading by remember(contactPhone, userId) {
+        mutableStateOf(
+            contactPhone != null && !isPreview && userId != null
+        )
+    }
+
+    var messageError by remember(contactPhone, userId) {
+        mutableStateOf<String?>(null)
+    }
+
+    var isSending by remember(contactPhone, userId) {
+        mutableStateOf(false)
     }
 
     // --------------------------------------------------
@@ -161,15 +200,97 @@ fun ChatScreen(
     }
 
     // --------------------------------------------------
-    // TEMPORARY MESSAGES
+    // LOAD PREVIOUS MESSAGES FROM FIRESTORE
     // --------------------------------------------------
 
-    // Messages for a saved contact are temporary.
-    // Only the contact details are read from Firestore.
+    DisposableEffect(contactPhone, userId, isPreview) {
 
-    val savedContactMessages = remember(contactPhone) {
-        mutableStateListOf<ChatMessage>()
+        if (contactPhone == null || isPreview) {
+
+            messagesLoading = false
+
+            onDispose { }
+
+        } else if (userId == null) {
+
+            messagesLoading = false
+            messageError = "Please sign in to load messages."
+
+            onDispose { }
+
+        } else {
+
+            // Each saved contact has a messages collection.
+            // The messages belong to the signed-in user.
+
+            val listener = FirebaseFirestore
+                .getInstance()
+                .collection("users")
+                .document(userId)
+                .collection("contacts")
+                .document(contactPhone)
+                .collection("messages")
+                .orderBy(
+                    "createdAt",
+                    Query.Direction.ASCENDING
+                )
+                .addSnapshotListener { snapshot, error ->
+
+                    messagesLoading = false
+
+                    if (error != null) {
+
+                        messageError =
+                            error.localizedMessage
+                                ?: "Unable to load messages."
+
+                        return@addSnapshotListener
+                    }
+
+                    messageError = null
+
+                    // Convert Firestore documents
+                    // into the existing ChatMessage model.
+
+                    savedContactMessages =
+                        snapshot?.documents
+                            ?.mapNotNull { document ->
+
+                                val text =
+                                    document.getString("text")
+
+                                val senderUid =
+                                    document.getString("senderUid")
+
+                                if (text.isNullOrBlank()) {
+
+                                    null
+
+                                } else {
+
+                                    ChatMessage(
+                                        text = text,
+                                        fromMe = senderUid == userId
+                                    )
+                                }
+                            }
+                            ?: emptyList()
+                }
+
+            // Stop listening when the screen closes.
+
+            onDispose {
+                listener.remove()
+            }
+        }
     }
+
+    // --------------------------------------------------
+    // CHOOSE WHICH MESSAGES TO DISPLAY
+    // --------------------------------------------------
+
+    // Saved contact -> Firestore messages.
+    // Existing local group -> SwiftChatState messages.
 
     val messages: List<ChatMessage> =
         if (contactPhone != null) {
@@ -177,6 +298,10 @@ fun ChatScreen(
         } else {
             localChat?.messages ?: emptyList()
         }
+
+    // --------------------------------------------------
+    // CHAT HEADER DETAILS
+    // --------------------------------------------------
 
     val chatName = when {
 
@@ -193,15 +318,20 @@ fun ChatScreen(
     val isGroup =
         contactPhone == null && localChat?.isGroup == true
 
-    val canSend =
-        if (contactPhone != null) {
-            contactExists && !contactLoading
-        } else {
-            localChat != null
-        }
+    val canSend = if (contactPhone != null) {
+
+        contactExists &&
+                !contactLoading &&
+                !isSending &&
+                userId != null
+
+    } else {
+
+        localChat != null
+    }
 
     // --------------------------------------------------
-    // MESSAGE INPUT AND SCROLLING
+    // MESSAGE INPUT
     // --------------------------------------------------
 
     var message by remember(chatId, contactPhone) {
@@ -211,6 +341,10 @@ fun ChatScreen(
     val listState = rememberLazyListState()
 
     val hapticFeedback = LocalHapticFeedback.current
+
+    // --------------------------------------------------
+    // AUTOMATIC MESSAGE SCROLLING
+    // --------------------------------------------------
 
     LaunchedEffect(
         chatId,
@@ -227,7 +361,7 @@ fun ChatScreen(
     }
 
     // --------------------------------------------------
-    // SCREEN
+    // CHAT SCREEN UI
     // --------------------------------------------------
 
     Scaffold(
@@ -257,6 +391,8 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
 
+                    // BACK BUTTON
+
                     TextButton(
                         onClick = onBack,
 
@@ -272,6 +408,8 @@ fun ChatScreen(
                         )
                     }
 
+                    // CONTACT AVATAR
+
                     ChatContactAvatar(
                         name = chatName,
                         isGroup = isGroup
@@ -279,8 +417,11 @@ fun ChatScreen(
 
                     Spacer(Modifier.width(12.dp))
 
+                    // CONTACT NAME AND PHONE
+
                     Column(
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center
                     ) {
 
                         Text(
@@ -289,7 +430,8 @@ fun ChatScreen(
                             fontWeight = FontWeight.Bold,
                             color = Ink,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 24.sp
                         )
 
                         Spacer(Modifier.height(3.dp))
@@ -318,7 +460,7 @@ fun ChatScreen(
         },
 
         // ------------------------------------------
-        // MESSAGE INPUT
+        // MESSAGE INPUT AREA
         // ------------------------------------------
 
         bottomBar = {
@@ -340,11 +482,14 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
 
+                    // MESSAGE TEXT FIELD
+
                     OutlinedTextField(
                         value = message,
 
                         onValueChange = {
                             message = it
+                            messageError = null
                         },
 
                         modifier = Modifier.weight(1f),
@@ -356,6 +501,7 @@ fun ChatScreen(
                         },
 
                         shape = RoundedCornerShape(24.dp),
+
                         maxLines = 4,
 
                         colors =
@@ -371,6 +517,10 @@ fun ChatScreen(
 
                     Spacer(Modifier.width(8.dp))
 
+                    // ----------------------------------
+                    // SEND BUTTON
+                    // ----------------------------------
+
                     Button(
                         onClick = {
 
@@ -378,37 +528,84 @@ fun ChatScreen(
 
                             if (text.isNotBlank() && canSend) {
 
-                                if (contactPhone != null) {
+                                if (
+                                    contactPhone != null &&
+                                    userId != null
+                                ) {
 
-                                    // Saved contact chat.
-                                    // Messages are local only.
+                                    // ----------------------
+                                    // SAVE MESSAGE TO FIRESTORE
+                                    // ----------------------
 
-                                    savedContactMessages.add(
-                                        ChatMessage(
-                                            text = text,
-                                            fromMe = true
-                                        )
+                                    isSending = true
+                                    messageError = null
+
+                                    val messageData = hashMapOf(
+                                        "text" to text,
+                                        "senderUid" to userId,
+                                        "createdAt" to
+                                                FieldValue.serverTimestamp()
                                     )
+
+                                    FirebaseFirestore
+                                        .getInstance()
+                                        .collection("users")
+                                        .document(userId)
+                                        .collection("contacts")
+                                        .document(contactPhone)
+                                        .collection("messages")
+                                        .add(messageData)
+
+                                        .addOnSuccessListener {
+
+                                            // Clear input after
+                                            // saving successfully.
+
+                                            isSending = false
+                                            message = ""
+
+                                            if (state.vibrationEnabled) {
+
+                                                hapticFeedback
+                                                    .performHapticFeedback(
+                                                        HapticFeedbackType.LongPress
+                                                    )
+                                            }
+                                        }
+
+                                        .addOnFailureListener { error ->
+
+                                            isSending = false
+
+                                            // Keep the typed message
+                                            // so it can be retried.
+
+                                            messageError =
+                                                error.localizedMessage
+                                                    ?: "Unable to save message."
+                                        }
 
                                 } else {
 
-                                    // Existing local group/chat.
+                                    // ----------------------
+                                    // EXISTING LOCAL GROUP CHAT
+                                    // ----------------------
 
                                     state.sendMessage(
                                         chatId = chatId,
                                         text = text
                                     )
+
+                                    if (state.vibrationEnabled) {
+
+                                        hapticFeedback
+                                            .performHapticFeedback(
+                                                HapticFeedbackType.LongPress
+                                            )
+                                    }
+
+                                    message = ""
                                 }
-
-                                if (state.vibrationEnabled) {
-
-                                    hapticFeedback
-                                        .performHapticFeedback(
-                                            HapticFeedbackType.LongPress
-                                        )
-                                }
-
-                                message = ""
                             }
                         },
 
@@ -423,13 +620,23 @@ fun ChatScreen(
                         )
                     ) {
 
-                        Text("Send")
+                        Text(
+                            text = if (isSending) {
+                                "Saving..."
+                            } else {
+                                "Send"
+                            }
+                        )
                     }
                 }
             }
         }
 
     ) { padding ->
+
+        // --------------------------------------------------
+        // CHAT BACKGROUND
+        // --------------------------------------------------
 
         Box(
             modifier = Modifier
@@ -444,7 +651,7 @@ fun ChatScreen(
             ) {
 
                 // ----------------------------------
-                // CONTACT LOADING AND ERRORS
+                // CONTACT LOADING
                 // ----------------------------------
 
                 if (contactLoading) {
@@ -452,45 +659,113 @@ fun ChatScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(12.dp),
 
                         contentAlignment = Alignment.Center
                     ) {
 
                         CircularProgressIndicator(
-                            color = Purple
+                            color = Purple,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
+
+                // ----------------------------------
+                // CONTACT ERRORS
+                // ----------------------------------
 
                 if (contactError != null) {
 
                     Text(
                         text = contactError.orEmpty(),
+
                         modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.error
+
+                        color =
+                            MaterialTheme.colorScheme.error
                     )
                 }
 
-                if (contactPhone == null && localChat == null) {
+                // ----------------------------------
+                // MESSAGE LOADING
+                // ----------------------------------
+
+                if (messagesLoading) {
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+
+                        horizontalArrangement =
+                            Arrangement.Center,
+
+                        verticalAlignment =
+                            Alignment.CenterVertically
+                    ) {
+
+                        CircularProgressIndicator(
+                            color = Purple,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp
+                        )
+
+                        Spacer(Modifier.width(12.dp))
+
+                        Text(
+                            text = "Loading messages...",
+                            color = Muted,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                // ----------------------------------
+                // MESSAGE ERRORS
+                // ----------------------------------
+
+                if (messageError != null) {
+
+                    Text(
+                        text = messageError.orEmpty(),
+
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp,
+                            vertical = 8.dp
+                        ),
+
+                        color =
+                            MaterialTheme.colorScheme.error,
+
+                        fontSize = 13.sp
+                    )
+                }
+
+                if (
+                    contactPhone == null &&
+                    localChat == null
+                ) {
 
                     Text(
                         text = "Conversation not found",
+
                         modifier = Modifier.padding(16.dp),
+
                         color = Muted
                     )
                 }
 
-                // ----------------------------------
+                // --------------------------------------------------
                 // MESSAGE LIST
-                // ----------------------------------
+                // --------------------------------------------------
 
                 LazyColumn(
                     state = listState,
 
                     modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
+                        .weight(1f)
+                        .fillMaxWidth(),
 
                     contentPadding = PaddingValues(16.dp),
 
@@ -498,11 +773,15 @@ fun ChatScreen(
                         Arrangement.spacedBy(12.dp)
                 ) {
 
-                    // Empty state for saved contacts.
+                    // ----------------------------------
+                    // EMPTY CHAT
+                    // ----------------------------------
 
                     if (
                         messages.isEmpty() &&
+                        !messagesLoading &&
                         !contactLoading &&
+                        messageError == null &&
                         contactError == null &&
                         canSend
                     ) {
@@ -514,7 +793,8 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .padding(top = 32.dp),
 
-                                contentAlignment = Alignment.Center
+                                contentAlignment =
+                                    Alignment.Center
                             ) {
 
                                 Text(
@@ -525,6 +805,10 @@ fun ChatScreen(
                             }
                         }
                     }
+
+                    // ----------------------------------
+                    // MESSAGES
+                    // ----------------------------------
 
                     items(messages) { item ->
 
@@ -538,6 +822,10 @@ fun ChatScreen(
                                     Arrangement.Start
                                 }
                         ) {
+
+                            // --------------------------
+                            // MESSAGE BUBBLE
+                            // --------------------------
 
                             Surface(
                                 color =
@@ -606,7 +894,7 @@ fun ChatScreen(
 }
 
 // --------------------------------------------------
-// CHAT AVATAR
+// CHAT CONTACT AVATAR
 // --------------------------------------------------
 
 @Composable
@@ -619,8 +907,8 @@ private fun ChatContactAvatar(
         modifier = Modifier
             .size(44.dp)
             .background(
-                Lavender,
-                CircleShape
+                color = Lavender,
+                shape = CircleShape
             ),
 
         contentAlignment = Alignment.Center
@@ -641,7 +929,7 @@ private fun ChatContactAvatar(
 }
 
 // --------------------------------------------------
-// COMPOSE PREVIEW
+// JETPACK COMPOSE PREVIEW
 // --------------------------------------------------
 
 @Preview(
@@ -660,6 +948,32 @@ fun ChatScreenPreview() {
             },
 
             contactPhone = "+447123456789",
+
+            onBack = {}
+        )
+    }
+}
+
+// --------------------------------------------------
+// LOCAL GROUP CHAT PREVIEW
+// --------------------------------------------------
+
+@Preview(
+    name = "SwiftChat Group Chat",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun GroupChatScreenPreview() {
+
+    MaterialTheme {
+
+        ChatScreen(
+            state = remember {
+                SwiftChatState()
+            },
+
+            chatId = 3,
 
             onBack = {}
         )
