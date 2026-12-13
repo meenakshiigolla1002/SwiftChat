@@ -8,26 +8,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.platform.LocalInspectionMode
-
 import com.example.swiftchat.SwiftChatState
+
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 
 // --------------------------------------------------
-// SETTINGS SCREEN COLOUR PALETTE
+// SWIFTCHAT COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -40,7 +44,7 @@ private val Muted = Color(0xFF777188)
 private val White = Color.White
 
 private val PageGradient = Brush.verticalGradient(
-    colors = listOf(
+    listOf(
         HeaderBackground,
         PageBackground,
         Color(0xFFFCFBFF)
@@ -59,9 +63,29 @@ fun SettingsScreen(
     onSignOut: () -> Unit
 ) {
 
-    // ----------------------------------------------
+    // --------------------------------------------------
+    // FIREBASE USER
+    // --------------------------------------------------
+
+    val isPreview = LocalInspectionMode.current
+
+    val currentUser = if (isPreview) {
+        null
+    } else {
+        FirebaseAuth.getInstance().currentUser
+    }
+
+    val userId = currentUser?.uid
+
+    val userEmail = if (isPreview) {
+        "preview@swiftchat.com"
+    } else {
+        currentUser?.email ?: "Signed-in account"
+    }
+
+    // --------------------------------------------------
     // DIALOG STATES
-    // ----------------------------------------------
+    // --------------------------------------------------
 
     var showEditProfile by remember {
         mutableStateOf(false)
@@ -83,23 +107,99 @@ fun SettingsScreen(
         mutableStateOf(state.displayName)
     }
 
-    // Device vibration
+    // --------------------------------------------------
+    // FIRESTORE STATES
+    // --------------------------------------------------
+
+    var isProfileLoading by remember(userId) {
+        mutableStateOf(userId != null)
+    }
+
+    var isSavingName by remember {
+        mutableStateOf(false)
+    }
+
+    var isResetting by remember {
+        mutableStateOf(false)
+    }
+
+    var profileError by remember(userId) {
+        mutableStateOf<String?>(null)
+    }
+
+    var saveError by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var resetError by remember {
+        mutableStateOf<String?>(null)
+    }
+
     val hapticFeedback = LocalHapticFeedback.current
 
-    // Current Firebase account
-    val userEmail = if (LocalInspectionMode.current) {
-        "preview@swiftchat.com"
-    } else {
-        FirebaseAuth.getInstance().currentUser?.email
-            ?: "Signed-in account"
+    // --------------------------------------------------
+    // LOAD PROFILE FROM FIRESTORE
+    // --------------------------------------------------
+
+    // Firestore path:
+    //
+    // users
+    //   └── {userId}
+    //        └── displayName
+    //
+    // The name is loaded when Settings opens.
+    // The listener also receives future changes.
+
+    DisposableEffect(userId, isPreview) {
+
+        if (isPreview || userId == null) {
+
+            isProfileLoading = false
+
+            onDispose { }
+
+        } else {
+
+            val listener = FirebaseFirestore
+                .getInstance()
+                .collection("users")
+                .document(userId)
+                .addSnapshotListener { snapshot, error ->
+
+                    isProfileLoading = false
+
+                    if (error != null) {
+
+                        profileError =
+                            error.localizedMessage
+                                ?: "Unable to load profile."
+
+                        return@addSnapshotListener
+                    }
+
+                    profileError = null
+
+                    val savedName =
+                        snapshot?.getString("displayName")
+
+                    if (!savedName.isNullOrBlank()) {
+
+                        state.displayName = savedName
+                    }
+                }
+
+            onDispose {
+                listener.remove()
+            }
+        }
     }
+
+    // --------------------------------------------------
+    // SETTINGS UI
+    // --------------------------------------------------
 
     Scaffold(
         containerColor = Color.Transparent,
-
-        // ------------------------------------------
-        // TOP APP BAR
-        // ------------------------------------------
 
         topBar = {
 
@@ -132,6 +232,7 @@ fun SettingsScreen(
                 )
             )
         }
+
     ) { padding ->
 
         Box(
@@ -161,8 +262,8 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(100.dp)
                         .background(
-                            color = Lavender,
-                            shape = CircleShape
+                            Lavender,
+                            CircleShape
                         ),
 
                     contentAlignment = Alignment.Center
@@ -204,6 +305,36 @@ fun SettingsScreen(
                     fontSize = 14.sp
                 )
 
+                // ----------------------------------
+                // PROFILE LOADING
+                // ----------------------------------
+
+                if (isProfileLoading) {
+
+                    Spacer(Modifier.height(12.dp))
+
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = Purple,
+                        strokeWidth = 2.dp
+                    )
+                }
+
+                // ----------------------------------
+                // FIRESTORE PROFILE ERROR
+                // ----------------------------------
+
+                if (profileError != null) {
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Text(
+                        text = profileError.orEmpty(),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
                 Spacer(Modifier.height(18.dp))
 
                 // ----------------------------------
@@ -212,7 +343,11 @@ fun SettingsScreen(
 
                 OutlinedButton(
                     onClick = {
+
                         editedName = state.displayName
+
+                        saveError = null
+
                         showEditProfile = true
                     },
 
@@ -300,9 +435,10 @@ fun SettingsScreen(
                             TextButton(
                                 onClick = {
 
-                                    hapticFeedback.performHapticFeedback(
-                                        HapticFeedbackType.LongPress
-                                    )
+                                    hapticFeedback
+                                        .performHapticFeedback(
+                                            HapticFeedbackType.LongPress
+                                        )
                                 }
                             ) {
 
@@ -349,8 +485,6 @@ fun SettingsScreen(
                         modifier = Modifier.padding(16.dp)
                     ) {
 
-                        // ABOUT SWIFTCHAT
-
                         SettingsOptionRow(
                             title = "About SwiftChat",
 
@@ -366,8 +500,6 @@ fun SettingsScreen(
                             color = Lavender
                         )
 
-                        // RESET SETTINGS
-
                         SettingsOptionRow(
                             title = "Reset Settings",
 
@@ -375,6 +507,7 @@ fun SettingsScreen(
                                 "Restore default preferences",
 
                             onClick = {
+                                resetError = null
                                 showResetConfirmation = true
                             }
                         )
@@ -384,7 +517,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(26.dp))
 
                 // ----------------------------------
-                // FIREBASE SIGN OUT
+                // SIGN OUT
                 // ----------------------------------
 
                 OutlinedButton(
@@ -413,7 +546,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(30.dp))
 
                 // ----------------------------------
-                // APPLICATION VERSION
+                // APP VERSION
                 // ----------------------------------
 
                 Text(
@@ -426,7 +559,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = "Version 1.0 • Local Prototype",
+                    text = "Version 1.0 • Firebase Prototype",
                     color = Muted,
                     fontSize = 12.sp
                 )
@@ -444,10 +577,14 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = {
-                showEditProfile = false
+
+                if (!isSavingName) {
+                    showEditProfile = false
+                }
             },
 
             title = {
+
                 Text("Edit Profile")
             },
 
@@ -469,6 +606,7 @@ fun SettingsScreen(
 
                             if (it.length <= 30) {
                                 editedName = it
+                                saveError = null
                             }
                         },
 
@@ -482,29 +620,113 @@ fun SettingsScreen(
 
                         shape = RoundedCornerShape(14.dp)
                     )
+
+                    if (saveError != null) {
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            text = saveError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             },
+
+            // ----------------------------------
+            // SAVE NAME TO FIRESTORE
+            // ----------------------------------
 
             confirmButton = {
 
                 TextButton(
+                    enabled = editedName.isNotBlank() &&
+                            !isSavingName,
+
                     onClick = {
 
-                        state.displayName = editedName.trim()
+                        val newName = editedName.trim()
 
-                        showEditProfile = false
-                    },
+                        when {
 
-                    enabled = editedName.isNotBlank()
+                            newName.isBlank() -> {
+
+                                saveError =
+                                    "Please enter a display name."
+                            }
+
+                            isPreview -> {
+
+                                // Preview does not use Firebase.
+
+                                state.displayName = newName
+
+                                showEditProfile = false
+                            }
+
+                            userId == null -> {
+
+                                saveError =
+                                    "Please sign in to save your profile."
+                            }
+
+                            else -> {
+
+                                isSavingName = true
+                                saveError = null
+
+                                // Store the display name under
+                                // the current user's UID.
+                                //
+                                // merge() preserves other fields.
+
+                                FirebaseFirestore
+                                    .getInstance()
+                                    .collection("users")
+                                    .document(userId)
+                                    .set(
+                                        mapOf(
+                                            "displayName" to newName
+                                        ),
+                                        SetOptions.merge()
+                                    )
+                                    .addOnSuccessListener {
+
+                                        state.displayName = newName
+
+                                        isSavingName = false
+
+                                        showEditProfile = false
+                                    }
+                                    .addOnFailureListener { error ->
+
+                                        isSavingName = false
+
+                                        saveError =
+                                            error.localizedMessage
+                                                ?: "Unable to save profile."
+                                    }
+                            }
+                        }
+                    }
                 ) {
 
-                    Text("Save")
+                    Text(
+                        text = if (isSavingName) {
+                            "Saving..."
+                        } else {
+                            "Save"
+                        }
+                    )
                 }
             },
 
             dismissButton = {
 
                 TextButton(
+                    enabled = !isSavingName,
+
                     onClick = {
                         showEditProfile = false
                     }
@@ -530,6 +752,7 @@ fun SettingsScreen(
             },
 
             title = {
+
                 Text("About SwiftChat")
             },
 
@@ -538,17 +761,17 @@ fun SettingsScreen(
                 Column {
 
                     Text(
-                        text = "SwiftChat is a lightweight " +
-                                "messaging application designed " +
-                                "for personal conversations " +
-                                "and small group chats."
+                        text = "SwiftChat is a messaging application " +
+                                "designed for personal conversations " +
+                                "and group chats."
                     )
 
                     Spacer(Modifier.height(16.dp))
 
                     Text(
-                        text = "Built with Kotlin, Jetpack Compose, " +
-                                "Material Design 3 and Firebase Authentication."
+                        text = "Built using Kotlin, Jetpack Compose, " +
+                                "Material Design 3, Firebase Authentication " +
+                                "and Cloud Firestore."
                     )
 
                     Spacer(Modifier.height(16.dp))
@@ -577,50 +800,121 @@ fun SettingsScreen(
     }
 
     // --------------------------------------------------
-    // RESET SETTINGS CONFIRMATION
+    // RESET SETTINGS DIALOG
     // --------------------------------------------------
 
     if (showResetConfirmation) {
 
         AlertDialog(
             onDismissRequest = {
-                showResetConfirmation = false
+
+                if (!isResetting) {
+                    showResetConfirmation = false
+                }
             },
 
             title = {
+
                 Text("Reset Settings?")
             },
 
             text = {
 
-                Text(
-                    text = "This will restore your display " +
-                            "name and preferences to their default " +
-                            "values. Your conversations will not " +
-                            "be deleted."
-                )
+                Column {
+
+                    Text(
+                        text = "This will reset your display name, " +
+                                "message previews and vibration preferences. " +
+                                "Your contacts and messages will not be deleted."
+                    )
+
+                    if (resetError != null) {
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            text = resetError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             },
 
             confirmButton = {
 
                 TextButton(
+                    enabled = !isResetting,
+
                     onClick = {
 
-                        state.resetSettings()
+                        if (isPreview) {
 
-                        editedName = state.displayName
+                            state.resetSettings()
+                            editedName = state.displayName
 
-                        showResetConfirmation = false
+                            showResetConfirmation = false
+
+                        } else if (userId == null) {
+
+                            resetError = "Please sign in."
+
+                        } else {
+
+                            isResetting = true
+                            resetError = null
+
+                            // Reset the saved display name.
+                            // Local preferences reset after
+                            // Firestore confirms success.
+
+                            FirebaseFirestore
+                                .getInstance()
+                                .collection("users")
+                                .document(userId)
+                                .set(
+                                    mapOf(
+                                        "displayName" to "SwiftChat User"
+                                    ),
+                                    SetOptions.merge()
+                                )
+                                .addOnSuccessListener {
+
+                                    state.resetSettings()
+
+                                    editedName = state.displayName
+
+                                    isResetting = false
+
+                                    showResetConfirmation = false
+                                }
+                                .addOnFailureListener { error ->
+
+                                    isResetting = false
+
+                                    resetError =
+                                        error.localizedMessage
+                                            ?: "Unable to reset settings."
+                                }
+                        }
                     }
                 ) {
 
-                    Text("Reset")
+                    Text(
+                        text = if (isResetting) {
+                            "Resetting..."
+                        } else {
+                            "Reset"
+                        }
+                    )
                 }
             },
 
             dismissButton = {
 
                 TextButton(
+                    enabled = !isResetting,
+
                     onClick = {
                         showResetConfirmation = false
                     }
@@ -646,14 +940,15 @@ fun SettingsScreen(
             },
 
             title = {
+
                 Text("Sign Out?")
             },
 
             text = {
 
                 Text(
-                    text = "Are you sure you want to " +
-                            "sign out of your SwiftChat account?"
+                    text = "Are you sure you want to sign out " +
+                            "of your SwiftChat account?"
                 )
             },
 
@@ -664,8 +959,8 @@ fun SettingsScreen(
 
                         showSignOutConfirmation = false
 
-                        // MainActivity performs Firebase sign out
-                        // and navigates to the Sign In page.
+                        // MainActivity handles Firebase
+                        // sign out and navigation.
 
                         onSignOut()
                     }
@@ -804,6 +1099,9 @@ private fun SettingsOptionRow(
     }
 }
 
+// --------------------------------------------------
+// JETPACK COMPOSE PREVIEW
+// --------------------------------------------------
 
 @Preview(
     name = "SwiftChat Settings Screen",
@@ -821,12 +1119,8 @@ fun SettingsScreenPreview() {
 
         SettingsScreen(
             state = previewState,
-
             onBack = {},
             onSignOut = {}
         )
     }
 }
-
-
-
