@@ -1,7 +1,10 @@
 
 package com.example.swiftchat
 
-import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 
 // --------------------------------------------------
@@ -31,7 +34,9 @@ class ChatThread(
 
 class SwiftChatState {
 
-    // User settings
+    // --------------------------------------------------
+    // USER SETTINGS
+    // --------------------------------------------------
 
     var displayName by mutableStateOf("SwiftChat User")
 
@@ -40,52 +45,24 @@ class SwiftChatState {
     var vibrationEnabled by mutableStateOf(true)
 
     // --------------------------------------------------
-    // TEMPORARY CHAT DATA
+    // LOCAL GROUP CHAT DATA
     // --------------------------------------------------
 
-    val chats = mutableStateListOf(
+    // Removed hard-coded contacts:
+    // Alex, Priya and Study Group.
+    //
+    // Saved contacts are loaded from Firestore
+    // in HomePage.kt.
+    //
+    // Saved contact messages are loaded from Firestore
+    // in ChatScreen.kt.
+    //
+    // This list keeps locally created group chats.
 
-        ChatThread(
-            id = 1,
-            name = "Alex",
-            messages = mutableStateListOf(
-                ChatMessage(
-                    text = "Hey! How are you?",
-                    fromMe = false
-                ),
-                ChatMessage(
-                    text = "I'm good, thanks!",
-                    fromMe = true
-                )
-            )
-        ),
-
-        ChatThread(
-            id = 2,
-            name = "Priya",
-            messages = mutableStateListOf(
-                ChatMessage(
-                    text = "Are we meeting tomorrow?",
-                    fromMe = false
-                )
-            )
-        ),
-
-        ChatThread(
-            id = 3,
-            name = "Study Group",
-            isGroup = true,
-            messages = mutableStateListOf(
-                ChatMessage(
-                    text = "Welcome to the study group!",
-                    fromMe = false
-                )
-            )
-        )
-    )
+    val chats = mutableStateListOf<ChatThread>()
 
     // --------------------------------------------------
-    // SEND MESSAGE
+    // SEND LOCAL GROUP MESSAGE
     // --------------------------------------------------
 
     fun sendMessage(
@@ -95,18 +72,20 @@ class SwiftChatState {
 
         if (text.isBlank()) return
 
-        chats.find { it.id == chatId }
-            ?.messages
-            ?.add(
-                ChatMessage(
-                    text = text.trim(),
-                    fromMe = true
-                )
+        val chat = chats.find {
+            it.id == chatId
+        }
+
+        chat?.messages?.add(
+            ChatMessage(
+                text = text.trim(),
+                fromMe = true
             )
+        )
     }
 
     // --------------------------------------------------
-    // CREATE GROUP
+    // CREATE LOCAL GROUP
     // --------------------------------------------------
 
     fun createGroup(name: String): Int {
@@ -114,21 +93,21 @@ class SwiftChatState {
         val newId =
             (chats.maxOfOrNull { it.id } ?: 0) + 1
 
-        chats.add(
-            index = 0,
-
-            element = ChatThread(
-                id = newId,
-                name = name.trim(),
-                isGroup = true,
-
-                messages = mutableStateListOf(
-                    ChatMessage(
-                        text = "Group created successfully!",
-                        fromMe = false
-                    )
+        val newGroup = ChatThread(
+            id = newId,
+            name = name.trim(),
+            isGroup = true,
+            messages = mutableStateListOf(
+                ChatMessage(
+                    text = "Group created successfully!",
+                    fromMe = false
                 )
             )
+        )
+
+        chats.add(
+            index = 0,
+            element = newGroup
         )
 
         return newId

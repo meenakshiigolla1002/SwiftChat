@@ -954,9 +954,6 @@ fun ChatScreenPreview() {
     }
 }
 
-// --------------------------------------------------
-// LOCAL GROUP CHAT PREVIEW
-// --------------------------------------------------
 
 @Preview(
     name = "SwiftChat Group Chat",
@@ -966,16 +963,18 @@ fun ChatScreenPreview() {
 @Composable
 fun GroupChatScreenPreview() {
 
+    val previewState = remember {
+        SwiftChatState().apply {
+            createGroup("Preview Group")
+        }
+    }
+
     MaterialTheme {
-
         ChatScreen(
-            state = remember {
-                SwiftChatState()
-            },
-
-            chatId = 3,
-
+            state = previewState,
+            chatId = 1,
             onBack = {}
         )
     }
 }
+

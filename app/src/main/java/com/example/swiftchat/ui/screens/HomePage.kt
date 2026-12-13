@@ -27,9 +27,10 @@ import androidx.compose.ui.unit.sp
 import com.example.swiftchat.SwiftChatState
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 
 // --------------------------------------------------
-// COLOURS
+// SWIFTCHAT COLOURS
 // --------------------------------------------------
 
 private val DeepPurple = Color(0xFF4F32A1)
@@ -42,7 +43,7 @@ private val Muted = Color(0xFF777188)
 private val White = Color.White
 
 private val PageGradient = Brush.verticalGradient(
-    colors = listOf(
+    listOf(
         HeaderBackground,
         PageBackground,
         Color(0xFFFCFBFF)
@@ -50,7 +51,7 @@ private val PageGradient = Brush.verticalGradient(
 )
 
 // --------------------------------------------------
-// FIRESTORE CONTACT MODEL
+// SAVED CONTACT MODEL
 // --------------------------------------------------
 
 private data class SavedContact(
@@ -75,7 +76,7 @@ fun HomePage(
 ) {
 
     // --------------------------------------------------
-    // FIREBASE USER
+    // CURRENT FIREBASE USER
     // --------------------------------------------------
 
     val isPreview = LocalInspectionMode.current
@@ -87,11 +88,31 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // CONTACT STATES
+    // CONTACT LIST
     // --------------------------------------------------
 
-    var contacts by remember(userId) {
-        mutableStateOf<List<SavedContact>>(emptyList())
+    // Sample contacts appear only inside Compose Preview.
+    // Real app contacts come from Firestore.
+
+    var contacts by remember(userId, isPreview) {
+        mutableStateOf(
+            if (isPreview) {
+                listOf(
+                    SavedContact(
+                        id = "+447700900001",
+                        name = "Alex",
+                        phone = "+447700900001"
+                    ),
+                    SavedContact(
+                        id = "+447700900002",
+                        name = "Priya",
+                        phone = "+447700900002"
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        )
     }
 
     var isLoading by remember(userId) {
@@ -100,6 +121,30 @@ fun HomePage(
 
     var loadError by remember(userId) {
         mutableStateOf<String?>(null)
+    }
+
+    // --------------------------------------------------
+    // LATEST MESSAGE FOR EACH CONTACT
+    // --------------------------------------------------
+
+    // Key: Contact document ID
+    // Value: Latest saved message text
+
+    val latestMessages = remember(userId, isPreview) {
+        mutableStateMapOf<String, String>().apply {
+
+            if (isPreview) {
+                put(
+                    "+447700900001",
+                    "Hello! How are you?"
+                )
+
+                put(
+                    "+447700900002",
+                    "Are we meeting tomorrow?"
+                )
+            }
+        }
     }
 
     // --------------------------------------------------
@@ -127,12 +172,12 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // LOAD CONTACTS FROM FIRESTORE
+    // LOAD SAVED CONTACTS FROM FIRESTORE
     // --------------------------------------------------
 
-    DisposableEffect(userId) {
+    DisposableEffect(userId, isPreview) {
 
-        if (userId == null) {
+        if (userId == null || isPreview) {
 
             isLoading = false
 
@@ -198,15 +243,78 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // HOME SCREEN UI
+    // LOAD LATEST MESSAGE FOR EACH CONTACT
+    // --------------------------------------------------
+
+    // This uses the same Firestore messages collection
+    // created in ChatScreen.kt.
+    //
+    // Only the newest message is retrieved.
+
+    val contactIds = contacts.map { it.id }
+
+    DisposableEffect(userId, contactIds, isPreview) {
+
+        if (userId == null || isPreview) {
+
+            onDispose { }
+
+        } else {
+
+            val firestore = FirebaseFirestore.getInstance()
+
+            val listeners = contacts.map { contact ->
+
+                firestore
+                    .collection("users")
+                    .document(userId)
+                    .collection("contacts")
+                    .document(contact.id)
+                    .collection("messages")
+                    .orderBy(
+                        "createdAt",
+                        Query.Direction.DESCENDING
+                    )
+                    .limit(1L)
+                    .addSnapshotListener { snapshot, error ->
+
+                        if (error != null) {
+
+                            latestMessages[contact.id] =
+                                "Unable to load latest message"
+
+                            return@addSnapshotListener
+                        }
+
+                        val latestText =
+                            snapshot?.documents
+                                ?.firstOrNull()
+                                ?.getString("text")
+                                .orEmpty()
+
+                        latestMessages[contact.id] = latestText
+                    }
+            }
+
+            // Remove listeners when the contacts change
+            // or the user leaves the Home Screen.
+
+            onDispose {
+                listeners.forEach { it.remove() }
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // HOME SCREEN
     // --------------------------------------------------
 
     Scaffold(
         containerColor = Color.Transparent,
 
-        // --------------------------------------------------
-        // TOP APP BAR
-        // --------------------------------------------------
+        // ------------------------------------------
+        // TOP BAR
+        // ------------------------------------------
 
         topBar = {
 
@@ -240,15 +348,14 @@ fun HomePage(
             )
         },
 
-        // --------------------------------------------------
+        // ------------------------------------------
         // FLOATING BUTTONS
-        // --------------------------------------------------
+        // ------------------------------------------
 
         floatingActionButton = {
 
             Column(
                 horizontalAlignment = Alignment.End,
-
                 verticalArrangement =
                     Arrangement.spacedBy(10.dp)
             ) {
@@ -283,7 +390,6 @@ fun HomePage(
 
                     containerColor = Purple,
                     contentColor = White,
-
                     shape = RoundedCornerShape(20.dp)
                 ) {
 
@@ -309,9 +415,9 @@ fun HomePage(
                     .padding(padding)
             ) {
 
-                // --------------------------------------------------
+                // ----------------------------------
                 // PAGE HEADING
-                // --------------------------------------------------
+                // ----------------------------------
 
                 Column(
                     modifier = Modifier.padding(
@@ -346,9 +452,9 @@ fun HomePage(
                     )
                 }
 
-                // --------------------------------------------------
+                // ----------------------------------
                 // LOADING CONTACTS
-                // --------------------------------------------------
+                // ----------------------------------
 
                 if (isLoading) {
 
@@ -367,9 +473,9 @@ fun HomePage(
 
                 } else if (loadError != null) {
 
-                    // --------------------------------------------------
+                    // ----------------------------------
                     // FIRESTORE ERROR
-                    // --------------------------------------------------
+                    // ----------------------------------
 
                     Text(
                         text = "Unable to load contacts: $loadError",
@@ -381,9 +487,9 @@ fun HomePage(
 
                 } else if (contacts.isEmpty()) {
 
-                    // --------------------------------------------------
-                    // EMPTY CONTACT LIST
-                    // --------------------------------------------------
+                    // ----------------------------------
+                    // NO SAVED CONTACTS
+                    // ----------------------------------
 
                     Column(
                         modifier = Modifier
@@ -419,9 +525,9 @@ fun HomePage(
 
                 } else {
 
-                    // --------------------------------------------------
-                    // FIRESTORE CONTACT LIST
-                    // --------------------------------------------------
+                    // ----------------------------------
+                    // CONTACT LIST
+                    // ----------------------------------
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -441,18 +547,12 @@ fun HomePage(
                             key = { it.id }
                         ) { contact ->
 
-                            // ------------------------------------------
+                            // ----------------------------------
                             // CLICKABLE CONTACT CARD
-                            // ------------------------------------------
+                            // ----------------------------------
 
                             Card(
                                 onClick = {
-
-                                    // Open the Chat Screen using
-                                    // the selected contact's phone.
-                                    //
-                                    // MainActivity handles navigation.
-
                                     onContactClick(contact.phone)
                                 },
 
@@ -478,9 +578,9 @@ fun HomePage(
                                         Alignment.CenterVertically
                                 ) {
 
-                                    // ----------------------------------
+                                    // --------------------------
                                     // CONTACT AVATAR
-                                    // ----------------------------------
+                                    // --------------------------
 
                                     Box(
                                         modifier = Modifier
@@ -507,9 +607,10 @@ fun HomePage(
 
                                     Spacer(Modifier.width(14.dp))
 
-                                    // ----------------------------------
-                                    // CONTACT NAME AND NUMBER
-                                    // ----------------------------------
+                                    // --------------------------
+                                    // CONTACT NAME AND
+                                    // LATEST SAVED MESSAGE
+                                    // --------------------------
 
                                     Column(
                                         modifier = Modifier.weight(1f)
@@ -523,23 +624,55 @@ fun HomePage(
                                             color = Ink,
 
                                             maxLines = 1,
-
                                             overflow =
                                                 TextOverflow.Ellipsis
                                         )
 
                                         Spacer(Modifier.height(5.dp))
 
+                                        // Latest message from Firestore.
+
+                                        val latestMessage =
+                                            latestMessages[contact.id]
+                                                .orEmpty()
+
+                                        Text(
+                                            text = if (
+                                                latestMessage.isNotBlank()
+                                            ) {
+                                                latestMessage
+                                            } else {
+                                                "No messages yet"
+                                            },
+
+                                            fontSize = 13.sp,
+                                            color = Muted,
+
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis
+                                        )
+
+                                        Spacer(Modifier.height(4.dp))
+
+                                        // Contact number remains visible.
+
                                         Text(
                                             text = contact.phone,
-                                            fontSize = 13.sp,
-                                            color = Muted
+                                            fontSize = 11.sp,
+                                            color = Muted.copy(
+                                                alpha = 0.8f
+                                            ),
+
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    // ----------------------------------
-                                    // CHAT NAVIGATION ARROW
-                                    // ----------------------------------
+                                    // --------------------------
+                                    // CHAT NAVIGATION
+                                    // --------------------------
 
                                     Text(
                                         text = "›",
@@ -646,7 +779,7 @@ fun HomePage(
                     )
 
                     // ----------------------------------
-                    // SAVE ERROR MESSAGE
+                    // SAVE ERROR
                     // ----------------------------------
 
                     if (saveError != null) {
@@ -682,7 +815,7 @@ fun HomePage(
                                 ""
                             )
 
-                        // Simple phone number validation.
+                        // Simple validation.
 
                         val validPhone =
                             Regex("^\\+?[0-9]{7,15}$")
@@ -712,9 +845,6 @@ fun HomePage(
 
                                 isSaving = true
                                 saveError = null
-
-                                // Save under the signed-in
-                                // user's contacts collection.
 
                                 FirebaseFirestore
                                     .getInstance()
@@ -751,14 +881,13 @@ fun HomePage(
                     }
                 ) {
 
-                    if (isSaving) {
-
-                        Text("Saving...")
-
-                    } else {
-
-                        Text("Save")
-                    }
+                    Text(
+                        text = if (isSaving) {
+                            "Saving..."
+                        } else {
+                            "Save"
+                        }
+                    )
                 }
             },
 
@@ -796,7 +925,9 @@ fun HomePagePreview() {
     MaterialTheme {
 
         HomePage(
-            state = SwiftChatState(),
+            state = remember {
+                SwiftChatState()
+            },
 
             onChatClick = {},
             onNewGroup = {},
