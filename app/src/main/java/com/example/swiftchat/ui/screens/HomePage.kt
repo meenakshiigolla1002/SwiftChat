@@ -1,6 +1,14 @@
 
 package com.example.swiftchat.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.ContactsContract
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -43,7 +52,7 @@ private val Muted = Color(0xFF777188)
 private val White = Color.White
 
 private val PageGradient = Brush.verticalGradient(
-    listOf(
+    colors = listOf(
         HeaderBackground,
         PageBackground,
         Color(0xFFFCFBFF)
@@ -76,10 +85,11 @@ fun HomePage(
 ) {
 
     // --------------------------------------------------
-    // CURRENT FIREBASE USER
+    // FIREBASE USER
     // --------------------------------------------------
 
     val isPreview = LocalInspectionMode.current
+    val context = LocalContext.current
 
     val userId = if (isPreview) {
         null
@@ -88,11 +98,8 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // CONTACT LIST
+    // CONTACT LIST STATE
     // --------------------------------------------------
-
-    // Sample contacts appear only inside Compose Preview.
-    // Real app contacts come from Firestore.
 
     var contacts by remember(userId, isPreview) {
         mutableStateOf(
@@ -124,16 +131,14 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // LATEST MESSAGE FOR EACH CONTACT
+    // LATEST FIRESTORE MESSAGES
     // --------------------------------------------------
-
-    // Key: Contact document ID
-    // Value: Latest saved message text
 
     val latestMessages = remember(userId, isPreview) {
         mutableStateMapOf<String, String>().apply {
 
             if (isPreview) {
+
                 put(
                     "+447700900001",
                     "Hello! How are you?"
@@ -172,7 +177,141 @@ fun HomePage(
     }
 
     // --------------------------------------------------
-    // LOAD SAVED CONTACTS FROM FIRESTORE
+    // NEW: ANDROID PHONE CONTACT PICKER
+    // --------------------------------------------------
+
+    // This opens Android's built-in Contacts app.
+    //
+    // The user selects one phone number.
+    //
+    // We read only the selected name and number.
+    // The app does not need full contacts permission.
+
+    // Avoid registering the launcher in Compose Preview.
+
+    val contactPicker = if (isPreview) {
+
+        null
+
+    } else {
+
+        rememberLauncherForActivityResult(
+            contract =
+                ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+
+            if (result.resultCode == Activity.RESULT_OK) {
+
+                val selectedContactUri =
+                    result.data?.data
+
+                if (selectedContactUri == null) {
+
+                    saveError = "Unable to select contact."
+
+                } else {
+
+                    try {
+
+                        // Retrieve name and phone number
+                        // from the selected contact only.
+
+                        val projection = arrayOf(
+                            ContactsContract.CommonDataKinds
+                                .Phone.DISPLAY_NAME,
+
+                            ContactsContract.CommonDataKinds
+                                .Phone.NUMBER
+                        )
+
+                        val cursor = context.contentResolver.query(
+                            selectedContactUri,
+                            projection,
+                            null,
+                            null,
+                            null
+                        )
+
+                        if (cursor == null) {
+
+                            saveError =
+                                "Unable to read selected contact."
+
+                        } else {
+
+                            cursor.use {
+
+                                if (it.moveToFirst()) {
+
+                                    val nameIndex =
+                                        it.getColumnIndex(
+                                            ContactsContract
+                                                .CommonDataKinds
+                                                .Phone.DISPLAY_NAME
+                                        )
+
+                                    val phoneIndex =
+                                        it.getColumnIndex(
+                                            ContactsContract
+                                                .CommonDataKinds
+                                                .Phone.NUMBER
+                                        )
+
+                                    val selectedName =
+                                        if (nameIndex >= 0) {
+                                            it.getString(nameIndex)
+                                                .orEmpty()
+                                        } else {
+                                            ""
+                                        }
+
+                                    val selectedPhone =
+                                        if (phoneIndex >= 0) {
+                                            it.getString(phoneIndex)
+                                                .orEmpty()
+                                        } else {
+                                            ""
+                                        }
+
+                                    if (selectedPhone.isBlank()) {
+
+                                        saveError =
+                                            "This contact has no phone number."
+
+                                    } else {
+
+                                        // Fill the dialog fields.
+                                        // User can edit them before saving.
+
+                                        contactName = selectedName
+                                        contactPhone = selectedPhone
+                                        saveError = null
+
+                                        showAddContact = true
+                                    }
+
+                                } else {
+
+                                    saveError =
+                                        "No contact details found."
+                                }
+                            }
+                        }
+
+                    } catch (error: Exception) {
+
+                        saveError =
+                            "Unable to read phone contact: " +
+                                    (error.localizedMessage
+                                        ?: "Unknown error")
+                    }
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // LOAD CONTACTS FROM FIRESTORE
     // --------------------------------------------------
 
     DisposableEffect(userId, isPreview) {
@@ -246,11 +385,6 @@ fun HomePage(
     // LOAD LATEST MESSAGE FOR EACH CONTACT
     // --------------------------------------------------
 
-    // This uses the same Firestore messages collection
-    // created in ChatScreen.kt.
-    //
-    // Only the newest message is retrieved.
-
     val contactIds = contacts.map { it.id }
 
     DisposableEffect(userId, contactIds, isPreview) {
@@ -261,7 +395,8 @@ fun HomePage(
 
         } else {
 
-            val firestore = FirebaseFirestore.getInstance()
+            val firestore =
+                FirebaseFirestore.getInstance()
 
             val listeners = contacts.map { contact ->
 
@@ -292,28 +427,28 @@ fun HomePage(
                                 ?.getString("text")
                                 .orEmpty()
 
-                        latestMessages[contact.id] = latestText
+                        latestMessages[contact.id] =
+                            latestText
                     }
             }
 
-            // Remove listeners when the contacts change
-            // or the user leaves the Home Screen.
-
             onDispose {
-                listeners.forEach { it.remove() }
+                listeners.forEach {
+                    it.remove()
+                }
             }
         }
     }
 
     // --------------------------------------------------
-    // HOME SCREEN
+    // HOME SCREEN UI
     // --------------------------------------------------
 
     Scaffold(
         containerColor = Color.Transparent,
 
         // ------------------------------------------
-        // TOP BAR
+        // TOP APP BAR
         // ------------------------------------------
 
         topBar = {
@@ -342,32 +477,35 @@ fun HomePage(
                     }
                 },
 
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = HeaderBackground
-                )
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = HeaderBackground
+                    )
             )
         },
 
         // ------------------------------------------
-        // FLOATING BUTTONS
+        // FLOATING ACTION BUTTONS
         // ------------------------------------------
 
         floatingActionButton = {
 
             Column(
                 horizontalAlignment = Alignment.End,
+
                 verticalArrangement =
                     Arrangement.spacedBy(10.dp)
             ) {
 
-                // NEW GROUP BUTTON
+                // NEW GROUP
 
                 OutlinedButton(
                     onClick = onNewGroup,
 
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = White
-                    )
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = White
+                        )
                 ) {
 
                     Text(
@@ -376,7 +514,7 @@ fun HomePage(
                     )
                 }
 
-                // SAVE CONTACT BUTTON
+                // SAVE CONTACT
 
                 ExtendedFloatingActionButton(
                     onClick = {
@@ -390,6 +528,7 @@ fun HomePage(
 
                     containerColor = Purple,
                     contentColor = White,
+
                     shape = RoundedCornerShape(20.dp)
                 ) {
 
@@ -473,22 +612,19 @@ fun HomePage(
 
                 } else if (loadError != null) {
 
-                    // ----------------------------------
-                    // FIRESTORE ERROR
-                    // ----------------------------------
-
                     Text(
                         text = "Unable to load contacts: $loadError",
 
                         modifier = Modifier.padding(20.dp),
 
-                        color = MaterialTheme.colorScheme.error
+                        color =
+                            MaterialTheme.colorScheme.error
                     )
 
                 } else if (contacts.isEmpty()) {
 
                     // ----------------------------------
-                    // NO SAVED CONTACTS
+                    // EMPTY CONTACT LIST
                     // ----------------------------------
 
                     Column(
@@ -517,7 +653,8 @@ fun HomePage(
                         Spacer(Modifier.height(8.dp))
 
                         Text(
-                            text = "Tap Save Contact to add your first contact.",
+                            text =
+                                "Tap Save Contact to add your first contact.",
                             color = Muted,
                             fontSize = 14.sp
                         )
@@ -553,20 +690,27 @@ fun HomePage(
 
                             Card(
                                 onClick = {
-                                    onContactClick(contact.phone)
+
+                                    onContactClick(
+                                        contact.phone
+                                    )
                                 },
 
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier =
+                                    Modifier.fillMaxWidth(),
 
-                                shape = RoundedCornerShape(22.dp),
+                                shape =
+                                    RoundedCornerShape(22.dp),
 
-                                colors = CardDefaults.cardColors(
-                                    containerColor = White
-                                ),
+                                colors =
+                                    CardDefaults.cardColors(
+                                        containerColor = White
+                                    ),
 
-                                elevation = CardDefaults.cardElevation(
-                                    defaultElevation = 2.dp
-                                )
+                                elevation =
+                                    CardDefaults.cardElevation(
+                                        defaultElevation = 2.dp
+                                    )
                             ) {
 
                                 Row(
@@ -600,79 +744,90 @@ fun HomePage(
                                                 .uppercase(),
 
                                             fontSize = 22.sp,
-                                            fontWeight = FontWeight.Bold,
+
+                                            fontWeight =
+                                                FontWeight.Bold,
+
                                             color = DeepPurple
                                         )
                                     }
 
-                                    Spacer(Modifier.width(14.dp))
+                                    Spacer(
+                                        Modifier.width(14.dp)
+                                    )
 
                                     // --------------------------
-                                    // CONTACT NAME AND
-                                    // LATEST SAVED MESSAGE
+                                    // NAME, MESSAGE, PHONE
                                     // --------------------------
 
                                     Column(
-                                        modifier = Modifier.weight(1f)
+                                        modifier =
+                                            Modifier.weight(1f)
                                     ) {
 
                                         Text(
                                             text = contact.name,
 
                                             fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold,
+
+                                            fontWeight =
+                                                FontWeight.Bold,
+
                                             color = Ink,
 
                                             maxLines = 1,
+
                                             overflow =
                                                 TextOverflow.Ellipsis
                                         )
 
-                                        Spacer(Modifier.height(5.dp))
-
-                                        // Latest message from Firestore.
+                                        Spacer(
+                                            Modifier.height(5.dp)
+                                        )
 
                                         val latestMessage =
                                             latestMessages[contact.id]
                                                 .orEmpty()
 
                                         Text(
-                                            text = if (
-                                                latestMessage.isNotBlank()
-                                            ) {
-                                                latestMessage
-                                            } else {
-                                                "No messages yet"
-                                            },
+                                            text =
+                                                if (
+                                                    latestMessage.isNotBlank()
+                                                ) {
+                                                    latestMessage
+                                                } else {
+                                                    "No messages yet"
+                                                },
 
                                             fontSize = 13.sp,
                                             color = Muted,
-
                                             maxLines = 1,
+
                                             overflow =
                                                 TextOverflow.Ellipsis
                                         )
 
-                                        Spacer(Modifier.height(4.dp))
-
-                                        // Contact number remains visible.
+                                        Spacer(
+                                            Modifier.height(4.dp)
+                                        )
 
                                         Text(
                                             text = contact.phone,
+
                                             fontSize = 11.sp,
+
                                             color = Muted.copy(
                                                 alpha = 0.8f
                                             ),
 
                                             maxLines = 1,
+
                                             overflow =
                                                 TextOverflow.Ellipsis
                                         )
                                     }
 
-                                    // --------------------------
-                                    // CHAT NAVIGATION
-                                    // --------------------------
+                                    // CHAT ARROW
 
                                     Text(
                                         text = "›",
@@ -716,11 +871,77 @@ fun HomePage(
                 Column {
 
                     Text(
-                        text = "Enter the contact's details.",
-                        color = Muted
+                        text = "Add a contact manually or pick one from your phone.",
+                        color = Muted,
+                        fontSize = 13.sp
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
+
+                    // ----------------------------------
+                    // NEW: PICK FROM PHONE BUTTON
+                    // ----------------------------------
+
+                    OutlinedButton(
+                        onClick = {
+
+                            if (isPreview) {
+
+                                saveError =
+                                    "Phone contacts are available when running the app."
+
+                            } else {
+
+                                try {
+
+                                    // Open Android Contacts
+                                    // and select a phone number.
+
+                                    val intent = Intent(
+                                        Intent.ACTION_PICK
+                                    ).apply {
+
+                                        type =
+                                            ContactsContract
+                                                .CommonDataKinds
+                                                .Phone.CONTENT_TYPE
+                                    }
+
+                                    contactPicker?.launch(intent)
+
+                                } catch (
+                                    error: ActivityNotFoundException
+                                ) {
+
+                                    saveError =
+                                        "No Contacts app is available on this device."
+                                }
+                            }
+                        },
+
+                        enabled = !isSaving,
+
+                        modifier = Modifier.fillMaxWidth(),
+
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+
+                        Text(
+                            text = "📱 Pick from Phone",
+                            color = DeepPurple,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Text(
+                        text = "Or enter contact details manually:",
+                        color = Muted,
+                        fontSize = 12.sp
+                    )
+
+                    Spacer(Modifier.height(12.dp))
 
                     // ----------------------------------
                     // CONTACT NAME
@@ -730,6 +951,7 @@ fun HomePage(
                         value = contactName,
 
                         onValueChange = {
+
                             contactName = it
                             saveError = null
                         },
@@ -757,6 +979,7 @@ fun HomePage(
                         value = contactPhone,
 
                         onValueChange = {
+
                             contactPhone = it
                             saveError = null
                         },
@@ -798,6 +1021,10 @@ fun HomePage(
                 }
             },
 
+            // ----------------------------------
+            // SAVE TO FIRESTORE
+            // ----------------------------------
+
             confirmButton = {
 
                 Button(
@@ -807,15 +1034,14 @@ fun HomePage(
 
                         val name = contactName.trim()
 
-                        // Normalise phone number.
+                        // Remove spaces, brackets
+                        // and hyphens from phone number.
 
                         val phone = contactPhone.trim()
                             .replace(
                                 Regex("[\\s()\\-]"),
                                 ""
                             )
-
-                        // Simple validation.
 
                         val validPhone =
                             Regex("^\\+?[0-9]{7,15}$")
@@ -845,6 +1071,9 @@ fun HomePage(
 
                                 isSaving = true
                                 saveError = null
+
+                                // Same Firestore structure
+                                // as before.
 
                                 FirebaseFirestore
                                     .getInstance()
@@ -882,11 +1111,12 @@ fun HomePage(
                 ) {
 
                     Text(
-                        text = if (isSaving) {
-                            "Saving..."
-                        } else {
-                            "Save"
-                        }
+                        text =
+                            if (isSaving) {
+                                "Saving..."
+                            } else {
+                                "Save"
+                            }
                     )
                 }
             },
